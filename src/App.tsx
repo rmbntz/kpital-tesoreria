@@ -2,6 +2,7 @@ import { Loader2, Wallet } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { UsersManagerModal } from './components/admin/UsersManagerModal';
 import { ArqueoReceiptModal } from './components/arqueo/ArqueoReceiptModal';
+import { ForcePasswordChangeView } from './components/auth/ForcePasswordChangeView';
 import { LoginView } from './components/auth/LoginView';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
@@ -49,7 +50,15 @@ const DEFAULT_FILTERS: MovementFilters = {
 };
 
 export function App() {
-  const { user, permissions, isOwner, isTecnico, loading: authLoading, signOut } = useAuth();
+  const {
+    user,
+    permissions,
+    isOwner,
+    isTecnico,
+    mustChangePassword,
+    loading: authLoading,
+    signOut,
+  } = useAuth();
   const [activeRoute, setActiveRoute] = useState<AppRoute>('inicio');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -467,6 +476,20 @@ export function App() {
     return (
       <>
         <LoginView />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  // Cambio obligatorio de contraseña (una sola vez, se desactiva automáticamente al guardar)
+  if (mustChangePassword) {
+    return (
+      <>
+        <ForcePasswordChangeView
+          onSuccess={() =>
+            pushToast('Contraseña actualizada', 'Tu cuenta ya está protegida.', 'success')
+          }
+        />
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </>
     );

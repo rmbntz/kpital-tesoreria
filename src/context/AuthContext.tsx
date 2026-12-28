@@ -41,8 +41,10 @@ interface AuthContextValue {
   loading: boolean;
   isConfigured: boolean;
   authError: string | null;
+  mustChangePassword: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  completeRequiredPasswordChange: (newPassword: string) => Promise<void>;
 }
 
 const NO_PERMISSIONS: RolePermissions = {
@@ -117,6 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [mustChangePassword, setMustChangePassword] = useState(false);
 
   const loadProfile = useCallback(async (userId: string) => {
     if (!supabase) return null;
@@ -167,10 +170,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const profile = await loadProfile(session.user.id);
           if (mounted) {
             setUser(profile);
+            setMustChangePassword(session.user.user_metadata?.must_change_password === true);
             setAuthError(null);
           }
         } else if (mounted) {
           setUser(null);
+          setMustChangePassword(false);
         }
       } catch (err) {
         if (mounted) {
@@ -194,6 +199,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!mounted) return;
       if (!session?.user) {
         setUser(null);
+        setMustChangePassword(false);
         setLoading(false);
         return;
       }
@@ -203,6 +209,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .then((profile) => {
             if (mounted) {
               setUser(profile);
+              setMustChangePassword(session.user.user_metadata?.must_change_password === true);
               setAuthError(null);
             }
           })
@@ -255,13 +262,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const profile = await loadProfile(data.user.id);
       setUser(profile);
+      setMustChangePassword(data.user.user_metadata?.must_change_password === true);
     },
     [loadProfile]
   );
 
+  const completeRequiredPasswordChange = useCallback(async (newPassword: string) => {
+    if (!supabase) {
+      throw new Error('Supabase no está configurado.');
+    }
+    if (newPassword.length < 6) {
+      throw new Error('La nueva contraseña debe tener al menos 6 caracteres.');
+    }
+    const { error } = await supabase.auth.updateUser({
+      password: newPassword,
+      data: { must_change_password: false },
+    });
+    if (error) {
+      throw new Error(error.message || 'No se pudo actualizar la contraseña.');
+    }
+    setMustChangePassword(false);
+  }, []);
+
   const signOut = useCallback(async () => {
     if (!supabase) {
       setUser(null);
+      setMustChangePassword(false);
       return;
     }
     const { error } = await supabase.auth.signOut();
@@ -269,6 +295,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error(error.message || 'No se pudo cerrar sesión.');
     }
     setUser(null);
+    setMustChangePassword(false);
   }, []);
 
   const value = useMemo<AuthContextValue>(
@@ -281,10 +308,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       isConfigured: isSupabaseConfigured,
       authError,
+      mustChangePassword,
       signIn,
       signOut,
+      completeRequiredPasswordChange,
     }),
-    [user, loading, authError, signIn, signOut]
+    [user, loading, authError, mustChangePassword, signIn, signOut, completeRequiredPasswordChange]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
