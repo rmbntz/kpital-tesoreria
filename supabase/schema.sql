@@ -1230,9 +1230,34 @@ BEGIN
 END
 $$;
 
+-- Regla de seguridad: todo usuario promovido a Propietario debe cambiar su clave una vez
+CREATE OR REPLACE FUNCTION public.exigir_cambio_clave_nuevo_propietario()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+BEGIN
+  IF NEW.es_propietario = true AND (TG_OP = 'INSERT' OR COALESCE(OLD.es_propietario, false) = false) THEN
+    UPDATE auth.users
+    SET raw_user_meta_data = COALESCE(raw_user_meta_data, '{}'::jsonb) || '{"must_change_password": true}'::jsonb,
+        updated_at = now()
+    WHERE id = NEW.id
+      AND COALESCE((raw_user_meta_data ->> 'must_change_password')::boolean, false) = false;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_exigir_cambio_clave_propietario ON public.profiles;
+CREATE TRIGGER trg_exigir_cambio_clave_propietario
+  AFTER INSERT OR UPDATE OF es_propietario ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.exigir_cambio_clave_nuevo_propietario();
+
 -- =============================================================================
 -- Para promover tu primer usuario a Administrador Principal (Propietario):
 -- UPDATE public.profiles
 --   SET rol = 'ADMIN', es_propietario = true
 --   WHERE email = 'admin@ejemplo.com';
+-- (El trigger exigirá cambiar la contraseña temporal una única vez al entrar.)
 -- =============================================================================
