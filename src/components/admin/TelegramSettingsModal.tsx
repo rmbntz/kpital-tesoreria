@@ -87,7 +87,7 @@ export function TelegramSettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-xl">
+      <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#E2E8F0] bg-white shadow-xl">
         {/* Header */}
         <div className="flex items-start justify-between border-b border-[#E2E8F0] px-6 py-4">
           <div className="flex items-center gap-3">
@@ -115,7 +115,7 @@ export function TelegramSettingsModal({
         </div>
 
         {/* Body */}
-        <div className="space-y-4 p-6">
+        <div className="space-y-4 p-4 sm:p-6">
           {/* Interruptor general */}
           <div
             className={`flex items-center justify-between gap-4 rounded-xl border px-4 py-3.5 ${

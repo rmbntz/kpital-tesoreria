@@ -59,7 +59,7 @@ export function DashboardView({
   return (
     <div className="space-y-6">
       {/* Main Hero Balance + Direct Action Buttons */}
-      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs sm:p-8">
+      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-xs sm:p-8">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           {/* Live balance (visible only to ADMIN) */}
           <div className="min-w-0">
@@ -74,7 +74,7 @@ export function DashboardView({
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <h2 className="text-4xl font-extrabold tracking-tight text-slate-900 tabular-nums sm:text-5xl">
+                  <h2 className="text-3xl font-extrabold tracking-tight text-slate-900 tabular-nums sm:text-5xl">
                     {formatCurrency(summary.totalAvailableUsd, 'USD')}
                   </h2>
                   <span className="text-sm font-semibold text-slate-400">
@@ -124,7 +124,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => onQuickCreate('ENTRADA')}
-              className="group inline-flex items-center justify-center gap-2 rounded-2xl bg-[#00B19D] px-5 py-3.5 text-sm font-bold text-white shadow-md shadow-[#00B19D]/20 transition-all hover:bg-[#009B89] hover:shadow-lg hover:shadow-[#00B19D]/25 active:scale-[0.98]"
+              className="group inline-flex items-center justify-center gap-2 rounded-2xl bg-[#00B19D] px-5 py-3 text-sm font-bold text-white shadow-md shadow-[#00B19D]/20 transition-all hover:bg-[#009B89] hover:shadow-lg hover:shadow-[#00B19D]/25 active:scale-[0.98] sm:py-3.5"
             >
               <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-white/20 transition-transform group-hover:scale-105">
                 <Plus className="h-4 w-4 stroke-[2.5]" />
@@ -135,7 +135,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => onQuickCreate('SALIDA')}
-              className="group inline-flex items-center justify-center gap-2 rounded-2xl border-2 border-rose-200 bg-[#FFF1F2] px-5 py-3.5 text-sm font-bold text-[#E11D48] transition-all hover:border-rose-300 hover:bg-rose-100/80 active:scale-[0.98]"
+              className="group inline-flex items-center justify-center gap-2 rounded-2xl border-2 border-rose-200 bg-[#FFF1F2] px-5 py-3 text-sm font-bold text-[#E11D48] transition-all hover:border-rose-300 hover:bg-rose-100/80 active:scale-[0.98] sm:py-3.5"
             >
               <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-rose-200/60 transition-transform group-hover:scale-105">
                 <Minus className="h-4 w-4 stroke-[2.5]" />
@@ -146,7 +146,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={onOpenTransfer}
-              className="group inline-flex items-center justify-center gap-2 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3.5 text-sm font-bold text-sky-700 transition-all hover:border-sky-300 hover:bg-sky-100 active:scale-[0.98]"
+              className="group inline-flex items-center justify-center gap-2 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm font-bold text-sky-700 transition-all hover:border-sky-300 hover:bg-sky-100 active:scale-[0.98] sm:py-3.5"
             >
               <ArrowLeftRight className="h-4 w-4" />
               Canje / Traslado
