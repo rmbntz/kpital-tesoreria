@@ -101,43 +101,43 @@ export const healthService = {
     }
   },
 
-  async testWhatsAppCallMeBot(): Promise<DiagnosticCheckResult> {
+  async testTelegramAlert(responsable: string = 'Panel Técnico KPITAL'): Promise<DiagnosticCheckResult> {
     const client = requireSupabase();
     const start = performance.now();
     try {
-      const { data, error } = await client.functions.invoke('whatsapp-arqueo-alert', {
+      const { data, error } = await client.functions.invoke('telegram-alert', {
         body: {
-          codigo_arqueo: 'TEST-DIAG',
-          responsable: 'Panel Técnico KPITAL',
-          estado: 'CUADRADO',
-          total_esperado_usd: 0,
-          total_contado_usd: 0,
-          diferencia_usd: 0,
-          resumen_metodos: [],
+          tipo: 'TEST_TECNICO',
+          responsable,
+          nota: 'Verificación manual desde el Diagnóstico del Sistema.',
         },
       });
       const latencyMs = Math.round(performance.now() - start);
-      if (error || (data && (data as { ok?: boolean }).ok === false)) {
+      const parsed = data as { ok?: boolean; error?: string; message_id?: number | null } | null;
+
+      if (error || parsed?.ok === false) {
         return {
           ok: false,
           latencyMs,
           message:
             error?.message ||
-            (data as { error?: string })?.error ||
-            'Error enviando WhatsApp de prueba',
+            parsed?.error ||
+            'Error enviando alerta de prueba a Telegram',
         };
       }
+
+      const msgIdSuffix = parsed?.message_id ? ` · message_id: ${parsed.message_id}` : '';
       return {
         ok: true,
         latencyMs,
-        message: `WhatsApp de prueba enviado correctamente (${latencyMs} ms)`,
+        message: `Alerta de prueba enviada a Telegram (${latencyMs} ms)${msgIdSuffix}`,
       };
     } catch (err) {
       const latencyMs = Math.round(performance.now() - start);
       return {
         ok: false,
         latencyMs,
-        message: err instanceof Error ? err.message : 'Edge Function no disponible',
+        message: err instanceof Error ? err.message : 'Edge Function telegram-alert no disponible',
       };
     }
   },

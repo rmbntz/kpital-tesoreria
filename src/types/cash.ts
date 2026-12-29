@@ -109,9 +109,24 @@ export interface TransferResult {
 }
 
 export interface AlertSettings {
-  whatsappArqueosEnabled: boolean;
+  telegramEnabled: boolean;
+  notifyMovements: boolean;
+  notifyTransfers: boolean;
+  notifyVoids: boolean;
+  notifyArqueos: boolean;
   updatedAt: string;
 }
+
+export type AlertSettingsPatch = Partial<
+  Pick<
+    AlertSettings,
+    | 'telegramEnabled'
+    | 'notifyMovements'
+    | 'notifyTransfers'
+    | 'notifyVoids'
+    | 'notifyArqueos'
+  >
+>;
 
 export interface VoidMovementInput {
   reason: string;
@@ -335,10 +350,9 @@ export interface ICashService {
   uploadReceipt(blob: Blob, contentType: string, extension: string): Promise<string>;
   getReceiptSignedUrl(path: string): Promise<string>;
 
-  // Alertas WhatsApp solo para arqueos
+  // Alertas por Telegram Bot API (con cero redundancia)
   getAlertSettings(): Promise<AlertSettings>;
-  updateAlertSettings(whatsappArqueosEnabled: boolean): Promise<AlertSettings>;
-  notifyArqueoWhatsApp(record: ArqueoRecord): Promise<void>;
+  updateAlertSettings(patch: AlertSettingsPatch): Promise<AlertSettings>;
 
   // Arqueo de Caja Ciego
   getArqueos(): Promise<ArqueoRecord[]>;

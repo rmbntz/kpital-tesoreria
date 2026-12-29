@@ -1,5 +1,6 @@
 import { Loader2, Wallet } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { TelegramSettingsModal } from './components/admin/TelegramSettingsModal';
 import { UsersManagerModal } from './components/admin/UsersManagerModal';
 import { ArqueoReceiptModal } from './components/arqueo/ArqueoReceiptModal';
 import { ForcePasswordChangeView } from './components/auth/ForcePasswordChangeView';
@@ -23,6 +24,8 @@ import { useAuth } from './context/AuthContext';
 import { supabase } from './lib/supabase';
 import { cashService } from './services/cashService';
 import type {
+  AlertSettings,
+  AlertSettingsPatch,
   AppRoute,
   ArqueoRecord,
   CashFlowFilters,
@@ -69,7 +72,14 @@ export function App() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [arqueos, setArqueos] = useState<ArqueoRecord[]>([]);
   const [settings, setSettings] = useState<TreasurySettings | null>(null);
-  const [whatsappAlertsEnabled, setWhatsappAlertsEnabled] = useState(true);
+  const [alertSettings, setAlertSettings] = useState<AlertSettings>({
+    telegramEnabled: true,
+    notifyMovements: true,
+    notifyTransfers: true,
+    notifyVoids: true,
+    notifyArqueos: true,
+    updatedAt: '',
+  });
   const [filters, setFilters] = useState<MovementFilters>(DEFAULT_FILTERS);
   const [reportsInitialTab, setReportsInitialTab] = useState<'flujo' | 'arqueos'>('flujo');
 
@@ -83,6 +93,7 @@ export function App() {
   }>({ open: false, type: 'ENTRADA' });
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
+  const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [usersModalOpen, setUsersModalOpen] = useState(false);
   const [selectedMovement, setSelectedMovement] = useState<CashMovement | null>(null);
   const [movementToVoid, setMovementToVoid] = useState<CashMovement | null>(null);
@@ -144,7 +155,7 @@ export function App() {
         setCategories(nextCategories);
         setArqueos(nextArqueos);
         setSettings(nextSettings);
-        setWhatsappAlertsEnabled(nextAlertSettings.whatsappArqueosEnabled);
+        setAlertSettings(nextAlertSettings);
       } catch (err) {
         pushToast(
           'Error de conexión con Supabase',
@@ -370,17 +381,16 @@ export function App() {
     }
   };
 
-  const handleToggleWhatsappAlerts = async () => {
+  const handleUpdateAlertSettings = async (patch: AlertSettingsPatch) => {
     if (!permissions.canVoidMovements) return;
-    const nextValue = !whatsappAlertsEnabled;
     try {
-      const updated = await cashService.updateAlertSettings(nextValue);
-      setWhatsappAlertsEnabled(updated.whatsappArqueosEnabled);
+      const updated = await cashService.updateAlertSettings(patch);
+      setAlertSettings(updated);
       pushToast(
-        updated.whatsappArqueosEnabled
-          ? 'Alertas WhatsApp activadas'
-          : 'Alertas WhatsApp pausadas',
-        'Aplica únicamente al cierre de Arqueos de Caja.',
+        'Alertas de Telegram actualizadas',
+        updated.telegramEnabled
+          ? 'Los cambios ya están activos en tiempo real.'
+          : 'Todas las alertas de Telegram están pausadas.',
         'info'
       );
     } catch (err) {
@@ -396,9 +406,6 @@ export function App() {
     try {
       const record = await cashService.createArqueo(input);
       await refreshAll(filters);
-
-      // Alerta WhatsApp CallMeBot ÚNICAMENTE para arqueos (no bloqueante)
-      void cashService.notifyArqueoWhatsApp(record);
 
       if (record.adjustmentsCount === 1) {
         pushToast(
@@ -518,8 +525,8 @@ export function App() {
           exchangeRate={currentRate}
           canEditExchangeRate={permissions.canEditExchangeRate}
           canManageUsers={permissions.canVoidMovements}
-          whatsappAlertsEnabled={whatsappAlertsEnabled}
-          onToggleWhatsappAlerts={handleToggleWhatsappAlerts}
+          telegramAlertsEnabled={alertSettings.telegramEnabled}
+          onOpenTelegramModal={() => setTelegramModalOpen(true)}
           onUpdateExchangeRate={handleUpdateExchangeRate}
           onSyncBcvRate={handleSyncBcvRate}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -665,6 +672,13 @@ export function App() {
         companyName={companyName}
         cashRegisterName={settings?.cashRegisterName ?? 'Caja Única Principal'}
         onClose={() => setSelectedArqueo(null)}
+      />
+
+      <TelegramSettingsModal
+        open={telegramModalOpen && permissions.canVoidMovements}
+        settings={alertSettings}
+        onClose={() => setTelegramModalOpen(false)}
+        onUpdate={handleUpdateAlertSettings}
       />
 
       <UsersManagerModal

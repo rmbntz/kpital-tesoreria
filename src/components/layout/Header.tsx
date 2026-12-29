@@ -54,8 +54,8 @@ interface HeaderProps {
   exchangeRate: number;
   canEditExchangeRate: boolean;
   canManageUsers: boolean;
-  whatsappAlertsEnabled: boolean;
-  onToggleWhatsappAlerts: () => Promise<void>;
+  telegramAlertsEnabled: boolean;
+  onOpenTelegramModal: () => void;
   onUpdateExchangeRate: (rate: number, source?: string) => Promise<void>;
   onSyncBcvRate: () => Promise<void>;
   onOpenMobileMenu: () => void;
@@ -70,8 +70,8 @@ export function Header({
   exchangeRate,
   canEditExchangeRate,
   canManageUsers,
-  whatsappAlertsEnabled,
-  onToggleWhatsappAlerts,
+  telegramAlertsEnabled,
+  onOpenTelegramModal,
   onUpdateExchangeRate,
   onSyncBcvRate,
   onOpenMobileMenu,
@@ -86,7 +86,6 @@ export function Header({
   const [rateDraft, setRateDraft] = useState(String(exchangeRate));
   const [savingRate, setSavingRate] = useState(false);
   const [syncingBcv, setSyncingBcv] = useState(false);
-  const [togglingAlert, setTogglingAlert] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
@@ -114,15 +113,6 @@ export function Header({
       await onSyncBcvRate();
     } finally {
       setSyncingBcv(false);
-    }
-  };
-
-  const handleAlertToggle = async () => {
-    setTogglingAlert(true);
-    try {
-      await onToggleWhatsappAlerts();
-    } finally {
-      setTogglingAlert(false);
     }
   };
 
@@ -288,20 +278,19 @@ export function Header({
               <>
                 <button
                   type="button"
-                  disabled={togglingAlert}
-                  onClick={() => void handleAlertToggle()}
-                  className={`inline-flex items-center justify-center rounded-xl border p-2 text-xs transition-colors disabled:opacity-50 ${
-                    whatsappAlertsEnabled
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                  onClick={onOpenTelegramModal}
+                  className={`inline-flex items-center justify-center rounded-xl border p-2 text-xs transition-colors ${
+                    telegramAlertsEnabled
+                      ? 'border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100'
                       : 'border-[#E2E8F0] bg-white text-slate-400 hover:bg-slate-50'
                   }`}
                   title={
-                    whatsappAlertsEnabled
-                      ? 'Alertas WhatsApp de arqueos: ACTIVADAS (clic para pausar)'
-                      : 'Alertas WhatsApp de arqueos: DESACTIVADAS (clic para activar)'
+                    telegramAlertsEnabled
+                      ? 'Notificaciones por Telegram: ACTIVADAS (clic para configurar)'
+                      : 'Notificaciones por Telegram: PAUSADAS (clic para configurar)'
                   }
                 >
-                  {whatsappAlertsEnabled ? (
+                  {telegramAlertsEnabled ? (
                     <Bell className="h-3.5 w-3.5" />
                   ) : (
                     <BellOff className="h-3.5 w-3.5" />

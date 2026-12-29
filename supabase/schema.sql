@@ -82,15 +82,26 @@ CREATE TABLE IF NOT EXISTS public.configuracion (
 INSERT INTO public.configuracion (id) VALUES (1)
 ON CONFLICT (id) DO NOTHING;
 
--- Configuración de alertas de WhatsApp (solo para cierre de arqueos)
+-- Configuración de alertas por Telegram Bot API
 CREATE TABLE IF NOT EXISTS public.configuracion_alertas (
   id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-  whatsapp_arqueos_activo boolean NOT NULL DEFAULT true,
+  telegram_activo boolean NOT NULL DEFAULT true,
+  notificar_movimientos boolean NOT NULL DEFAULT true,
+  notificar_traslados boolean NOT NULL DEFAULT true,
+  notificar_anulaciones boolean NOT NULL DEFAULT true,
+  notificar_arqueos boolean NOT NULL DEFAULT true,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-INSERT INTO public.configuracion_alertas (id, whatsapp_arqueos_activo)
-VALUES (1, true)
+INSERT INTO public.configuracion_alertas (
+  id,
+  telegram_activo,
+  notificar_movimientos,
+  notificar_traslados,
+  notificar_anulaciones,
+  notificar_arqueos
+)
+VALUES (1, true, true, true, true, true)
 ON CONFLICT (id) DO NOTHING;
 
 -- Catálogo plano editable de categorías
@@ -1058,7 +1069,7 @@ CREATE POLICY "configuracion_update_admin"
 DROP POLICY IF EXISTS "configuracion_alertas_select_auth" ON public.configuracion_alertas;
 CREATE POLICY "configuracion_alertas_select_auth"
   ON public.configuracion_alertas FOR SELECT TO authenticated
-  USING (public.es_usuario_activo());
+  USING (public.es_usuario_activo() OR public.es_tecnico() OR public.es_admin());
 
 DROP POLICY IF EXISTS "configuracion_alertas_update_admin" ON public.configuracion_alertas;
 CREATE POLICY "configuracion_alertas_update_admin"

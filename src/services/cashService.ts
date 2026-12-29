@@ -1,6 +1,7 @@
 import { requireSupabase } from '../lib/supabase';
 import type {
   AlertSettings,
+  AlertSettingsPatch,
   ArqueoDifferenceStatus,
   ArqueoMethodResult,
   ArqueoRecord,
@@ -480,7 +481,22 @@ class SupabaseCashService implements ICashService {
       throw formatSupabaseError(error ?? {}, 'No se pudo registrar el movimiento.');
     }
 
-    return mapMovement(data);
+    const mapped = mapMovement(data);
+
+    // 1 alerta MOVIMIENTO (solo entradas/salidas manuales, no bloqueante)
+    void this.dispatchTelegramAlert('MOVIMIENTO', {
+      direccion: mapped.type,
+      folio: mapped.folio,
+      monto: mapped.amount,
+      moneda: mapped.currency,
+      metodo: mapped.method,
+      categoria: mapped.categoryName,
+      tercero: mapped.thirdParty,
+      nota: mapped.note,
+      responsable: mapped.createdBy,
+    });
+
+    return mapped;
   }
 
   async voidMovement(id: string, input: VoidMovementInput): Promise<CashMovement> {
@@ -499,7 +515,20 @@ class SupabaseCashService implements ICashService {
       throw formatSupabaseError(error ?? {}, 'No se pudo anular el movimiento.');
     }
 
-    return mapMovement(data as DbMovementRow);
+    const mapped = mapMovement(data as DbMovementRow);
+
+    // 1 alerta ANULACION (no bloqueante)
+    void this.dispatchTelegramAlert('ANULACION', {
+      codigo_movimiento: mapped.folio,
+      direccion: mapped.type,
+      monto: mapped.amount,
+      moneda: mapped.currency,
+      metodo: mapped.method,
+      motivo: mapped.voidReason ?? reason,
+      administrador: mapped.voidedBy ?? input.voidedBy ?? 'Administrador',
+    });
+
+    return mapped;
   }
 
   async getSummary(): Promise<CashSummary> {
@@ -683,12 +712,28 @@ class SupabaseCashService implements ICashService {
       entrada: DbMovementRow;
     };
 
-    return {
+    const result: TransferResult = {
       transferGroupId: raw.transferGroupId,
       reference: raw.reference,
       outflow: mapMovement(raw.salida),
       inflow: mapMovement(raw.entrada),
     };
+
+    // CERO REDUNDANCIA: 1 sola alerta TRASLADO (nunca por las patas individuales)
+    void this.dispatchTelegramAlert('TRASLADO', {
+      referencia: result.reference,
+      monto_origen: result.outflow.amount,
+      moneda_origen: result.outflow.currency,
+      metodo_origen: result.outflow.method,
+      monto_destino: result.inflow.amount,
+      moneda_destino: result.inflow.currency,
+      metodo_destino: result.inflow.method,
+      tasa: round2(input.exchangeRate),
+      nota: input.note?.trim() || '',
+      responsable: result.outflow.createdBy,
+    });
+
+    return result;
   }
 
   async uploadReceipt(blob: Blob, contentType: string, extension: string): Promise<string> {
@@ -732,75 +777,134 @@ class SupabaseCashService implements ICashService {
     const client = requireSupabase();
     const { data, error } = await client
       .from('configuracion_alertas')
-      .select('whatsapp_arqueos_activo, updated_at')
+      .select(
+        'telegram_activo, notificar_movimientos, notificar_traslados, notificar_anulaciones, notificar_arqueos, updated_at'
+      )
       .eq('id', 1)
-      .maybeSingle<{ whatsapp_arqueos_activo: boolean; updated_at: string }>();
+      .maybeSingle<{
+        telegram_activo: boolean;
+        notificar_movimientos: boolean;
+        notificar_traslados: boolean;
+        notificar_anulaciones: boolean;
+        notificar_arqueos: boolean;
+        updated_at: string;
+      }>();
 
     if (error || !data) {
-      return { whatsappArqueosEnabled: true, updatedAt: new Date().toISOString() };
+      return {
+        telegramEnabled: true,
+        notifyMovements: true,
+        notifyTransfers: true,
+        notifyVoids: true,
+        notifyArqueos: true,
+        updatedAt: new Date().toISOString(),
+      };
     }
+
     return {
-      whatsappArqueosEnabled: Boolean(data.whatsapp_arqueos_activo),
+      telegramEnabled: Boolean(data.telegram_activo),
+      notifyMovements: Boolean(data.notificar_movimientos),
+      notifyTransfers: Boolean(data.notificar_traslados),
+      notifyVoids: Boolean(data.notificar_anulaciones),
+      notifyArqueos: Boolean(data.notificar_arqueos),
       updatedAt: data.updated_at,
     };
   }
 
-  async updateAlertSettings(whatsappArqueosEnabled: boolean): Promise<AlertSettings> {
+  async updateAlertSettings(patch: AlertSettingsPatch): Promise<AlertSettings> {
     const client = requireSupabase();
+    const dbPatch: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+    if (patch.telegramEnabled !== undefined) dbPatch.telegram_activo = patch.telegramEnabled;
+    if (patch.notifyMovements !== undefined) dbPatch.notificar_movimientos = patch.notifyMovements;
+    if (patch.notifyTransfers !== undefined) dbPatch.notificar_traslados = patch.notifyTransfers;
+    if (patch.notifyVoids !== undefined) dbPatch.notificar_anulaciones = patch.notifyVoids;
+    if (patch.notifyArqueos !== undefined) dbPatch.notificar_arqueos = patch.notifyArqueos;
+
     const { data, error } = await client
       .from('configuracion_alertas')
-      .update({
-        whatsapp_arqueos_activo: whatsappArqueosEnabled,
-        updated_at: new Date().toISOString(),
-      })
+      .update(dbPatch)
       .eq('id', 1)
-      .select('whatsapp_arqueos_activo, updated_at')
-      .single<{ whatsapp_arqueos_activo: boolean; updated_at: string }>();
+      .select(
+        'telegram_activo, notificar_movimientos, notificar_traslados, notificar_anulaciones, notificar_arqueos, updated_at'
+      )
+      .single<{
+        telegram_activo: boolean;
+        notificar_movimientos: boolean;
+        notificar_traslados: boolean;
+        notificar_anulaciones: boolean;
+        notificar_arqueos: boolean;
+        updated_at: string;
+      }>();
 
     if (error || !data) {
       throw formatSupabaseError(error ?? {}, 'No se pudo actualizar la configuración de alertas.');
     }
 
     return {
-      whatsappArqueosEnabled: Boolean(data.whatsapp_arqueos_activo),
+      telegramEnabled: Boolean(data.telegram_activo),
+      notifyMovements: Boolean(data.notificar_movimientos),
+      notifyTransfers: Boolean(data.notificar_traslados),
+      notifyVoids: Boolean(data.notificar_anulaciones),
+      notifyArqueos: Boolean(data.notificar_arqueos),
       updatedAt: data.updated_at,
     };
   }
 
   /**
-   * Invoca la Edge Function `whatsapp-arqueo-alert` ÚNICAMENTE al cerrar un arqueo.
-   * Nunca lanza error hacia el flujo principal para no bloquear ni revertir el cierre.
+   * Despacha una alerta por Telegram Bot API de forma estrictamente no bloqueante.
+   * Si falla o Telegram no responde, registra el error en consola / system_health_logs
+   * sin afectar jamás la operación financiera principal.
    */
-  async notifyArqueoWhatsApp(record: ArqueoRecord): Promise<void> {
+  private async dispatchTelegramAlert(
+    tipo: 'MOVIMIENTO' | 'TRASLADO' | 'ANULACION' | 'ARQUEO',
+    payload: Record<string, unknown>
+  ): Promise<void> {
     try {
-      const alertSettings = await this.getAlertSettings();
-      if (!alertSettings.whatsappArqueosEnabled) return;
+      const settings = await this.getAlertSettings();
+      if (!settings.telegramEnabled) return;
+
+      const enabledByType: Record<typeof tipo, boolean> = {
+        MOVIMIENTO: settings.notifyMovements,
+        TRASLADO: settings.notifyTransfers,
+        ANULACION: settings.notifyVoids,
+        ARQUEO: settings.notifyArqueos,
+      };
+      if (!enabledByType[tipo]) return;
 
       const client = requireSupabase();
-      const { error } = await client.functions.invoke('whatsapp-arqueo-alert', {
-        body: {
-          codigo_arqueo: record.folio,
-          responsable: record.createdBy,
-          estado: record.overallStatus,
-          total_esperado_usd: round2(record.totalExpectedUsd),
-          total_contado_usd: round2(record.totalCountedUsd),
-          diferencia_usd: round2(record.totalDifferenceUsd),
-          resumen_metodos: record.methods.map((m) => ({
-            method: m.method,
-            currency: m.currency,
-            expected: round2(m.expectedAmount),
-            counted: round2(m.countedAmount),
-            difference: round2(m.difference),
-            status: m.status,
-          })),
-        },
+      const { data, error } = await client.functions.invoke('telegram-alert', {
+        body: { tipo, ...payload },
       });
 
-      if (error) {
-        console.error('Error al invocar alerta WhatsApp de arqueo:', error);
+      const failed = Boolean(error) || Boolean(data && (data as { ok?: boolean }).ok === false);
+      if (failed) {
+        const message =
+          error?.message ||
+          (data as { error?: string })?.error ||
+          `Error enviando alerta Telegram (${tipo})`;
+        console.error('Error al invocar telegram-alert:', message);
+        void this.logTelegramError(tipo, message);
       }
     } catch (err) {
-      console.error('Fallo silencioso al enviar alerta WhatsApp de arqueo:', err);
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('Fallo silencioso al enviar alerta a Telegram:', message);
+      void this.logTelegramError(tipo, message);
+    }
+  }
+
+  private async logTelegramError(tipo: string, message: string): Promise<void> {
+    try {
+      const client = requireSupabase();
+      await client.from('system_health_logs').insert({
+        origen: 'TELEGRAM_ALERT',
+        nivel: 'ERROR',
+        mensaje: `Fallo al enviar alerta ${tipo}: ${message}`,
+        detalles: { tipo },
+      });
+    } catch {
+      // Nunca propagar errores desde el logging auxiliar
     }
   }
 
@@ -858,7 +962,7 @@ class SupabaseCashService implements ICashService {
     }
 
     const raw = data as ArqueoRecord;
-    return {
+    const record: ArqueoRecord = {
       ...raw,
       exchangeRateVesPerUsd: toNum(raw.exchangeRateVesPerUsd),
       totalExpectedUsd: toNum(raw.totalExpectedUsd),
@@ -874,6 +978,28 @@ class SupabaseCashService implements ICashService {
         differenceUsd: toNum(m.differenceUsd),
       })),
     };
+
+    // CERO REDUNDANCIA: 1 sola alerta ARQUEO (nunca por los AJUSTE_ARQUEO automáticos)
+    void this.dispatchTelegramAlert('ARQUEO', {
+      codigo_arqueo: record.folio,
+      responsable: record.createdBy,
+      estado: record.overallStatus,
+      total_esperado_usd: round2(record.totalExpectedUsd),
+      total_contado_usd: round2(record.totalCountedUsd),
+      diferencia_usd: round2(record.totalDifferenceUsd),
+      ajustes_count: record.adjustmentsCount,
+      resumen_metodos: record.methods.map((m) => ({
+        method: m.method,
+        currency: m.currency,
+        expected: round2(m.expectedAmount),
+        counted: round2(m.countedAmount),
+        difference: round2(m.difference),
+        status: m.status,
+        adjustmentFolio: m.adjustmentMovementFolio,
+      })),
+    });
+
+    return record;
   }
 
   async getCashFlowReport(filters: CashFlowFilters): Promise<CashFlowReport> {

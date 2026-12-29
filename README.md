@@ -25,14 +25,14 @@ Aplicativo web de grado productivo para el control en tiempo real de tesorería 
 | **`ADMIN` (👑 Propietario)** | Acceso total. Su bandera `es_propietario` está protegida por trigger en BD: nadie puede borrarlo, desactivarlo ni degradarlo. Único rol capaz de promover/gestionar `ADMIN` y `TECNICO`. |
 | **`ADMIN`** | Saldos en tiempo real, reportes, historial de arqueos, anulaciones, categorías, tasa BCV y gestión de cuentas `OPERADOR`. |
 | **`OPERADOR`** | Registra entradas, salidas, traslados y arqueos ciegos. Por RLS, solo consulta sus propios registros del día y nunca ve el saldo acumulado ni botones de anulación. |
-| **`TECNICO`** | Aislado por RLS de todas las tablas financieras. Accede únicamente al **Diagnóstico del Sistema** (`system_health_logs`, latencia DB, Realtime, Storage, pruebas de API BCV y CallMeBot) y a un **Modo Sandbox** en memoria/`localStorage` sin impacto real. |
+| **`TECNICO`** | Aislado por RLS de todas las tablas financieras. Accede únicamente al **Diagnóstico del Sistema** (`system_health_logs`, latencia DB, Realtime, Storage, pruebas de API BCV y Telegram Bot API) y a un **Modo Sandbox** en memoria/`localStorage` sin impacto real. |
 
 ### 4. Experiencia operativa moderna
 - **Tiempo real:** suscripción a Supabase Realtime (`postgres_changes`) en `movimientos` y `arqueos`.
 - **Comprobantes privados comprimidos:** compresión en navegador con Canvas (`WebP`/`JPEG`, máx. `1200px`, `~250 KB`) o PDF (≤ 5 MB), selector nativo móvil (**Cámara**, **Fotos múltiples**, **PDF**), almacenamiento en bucket privado `comprobantes` y vista previa tipo carrusel con URLs firmadas temporales.
 - **Tasa BCV con 1 clic:** consulta `ve.dolarapi.com/v1/dolares/oficial` con respaldo manual e historial en `tasas_cambio`.
 - **Exportación contable:** descarga directa a **Excel (`.xlsx`)** y **PDF** desde *Movimientos* y *Reportes*.
-- **Alertas de arqueo por WhatsApp:** Supabase Edge Function (`whatsapp-arqueo-alert`) vía CallMeBot con secretos en servidor (`Deno.env.get`), ejecución no bloqueante y solo al cerrar arqueos.
+- **Alertas por Telegram Bot API (cero redundancia):** Supabase Edge Function (`telegram-alert`) con secretos en servidor (`Deno.env.get`), ejecución no bloqueante e interruptores independientes para movimientos, traslados (1 sola alerta), anulaciones y arqueos (1 sola alerta sin spam de ajustes automáticos).
 - **PWA instalable + Modo oscuro:** `vite-plugin-pwa` (caché de assets estáticos, sin cola offline para proteger consistencia financiera) y tema claro/oscuro persistido sin parpadeo.
 
 ---
@@ -59,8 +59,8 @@ kpital-tesoreria/
 ├── supabase/
 │   ├── schema.sql                                # Esquema unificado listo para ejecutar una vez
 │   └── functions/
-│       └── whatsapp-arqueo-alert/
-│           └── index.ts                          # Edge Function CallMeBot (solo arqueos)
+│       └── telegram-alert/
+│           └── index.ts                          # Edge Function Telegram Bot API (5 eventos)
 └── src/
     ├── App.tsx
     ├── index.css
@@ -120,12 +120,12 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-o-publishable
    WHERE email = 'admin@ejemplo.com';
    ```
 
-### 4. (Opcional) Desplegar la Edge Function de alertas WhatsApp
+### 4. (Opcional) Desplegar la Edge Function de alertas Telegram
 ```bash
 npx supabase login
 npx supabase link --project-ref TU_PROJECT_REF
-npx supabase secrets set CALLMEBOT_PHONE=+580000000000 CALLMEBOT_APIKEY=tu_apikey
-npx supabase functions deploy whatsapp-arqueo-alert
+npx supabase secrets set TELEGRAM_BOT_TOKEN=tu_bot_token TELEGRAM_CHAT_ID=tu_chat_id
+npx supabase functions deploy telegram-alert
 ```
 
 ### 5. Ejecutar en desarrollo o compilar producción

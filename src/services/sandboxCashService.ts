@@ -440,15 +440,26 @@ class SandboxCashService implements ICashService {
   }
 
   async getAlertSettings(): Promise<AlertSettings> {
-    return { whatsappArqueosEnabled: false, updatedAt: new Date().toISOString() };
+    // Nunca enviar alertas reales desde el Modo Sandbox
+    return {
+      telegramEnabled: false,
+      notifyMovements: false,
+      notifyTransfers: false,
+      notifyVoids: false,
+      notifyArqueos: false,
+      updatedAt: new Date().toISOString(),
+    };
   }
 
   async updateAlertSettings(): Promise<AlertSettings> {
-    return { whatsappArqueosEnabled: false, updatedAt: new Date().toISOString() };
-  }
-
-  async notifyArqueoWhatsApp(): Promise<void> {
-    // Nunca enviar WhatsApp real desde Sandbox
+    return {
+      telegramEnabled: false,
+      notifyMovements: false,
+      notifyTransfers: false,
+      notifyVoids: false,
+      notifyArqueos: false,
+      updatedAt: new Date().toISOString(),
+    };
   }
 
   async getArqueos(): Promise<ArqueoRecord[]> {

@@ -28,7 +28,7 @@ export function TecnicoDiagnosticsView({ currentUser }: TecnicoDiagnosticsViewPr
   const [supabaseCheck, setSupabaseCheck] = useState<DiagnosticCheckResult | null>(null);
   const [storageCheck, setStorageCheck] = useState<DiagnosticCheckResult | null>(null);
   const [bcvCheck, setBcvCheck] = useState<DiagnosticCheckResult | null>(null);
-  const [waCheck, setWaCheck] = useState<DiagnosticCheckResult | null>(null);
+  const [telegramCheck, setTelegramCheck] = useState<DiagnosticCheckResult | null>(null);
   const [realtimeStatus, setRealtimeStatus] = useState<'CONNECTING' | 'SUBSCRIBED' | 'ERROR'>('CONNECTING');
 
   const [logs, setLogs] = useState<HealthLogEntry[]>([]);
@@ -102,13 +102,13 @@ export function TecnicoDiagnosticsView({ currentUser }: TecnicoDiagnosticsViewPr
     }
   };
 
-  const handleTestWhatsApp = async () => {
-    setBusyAction('wa');
+  const handleTestTelegram = async () => {
+    setBusyAction('telegram');
     try {
-      const res = await healthService.testWhatsAppCallMeBot();
-      setWaCheck(res);
+      const res = await healthService.testTelegramAlert(currentUser.name);
+      setTelegramCheck(res);
       await healthService.logEvent(
-        'CALLMEBOT_WHATSAPP',
+        'TELEGRAM_BOT_API',
         res.ok ? 'INFO' : 'ERROR',
         res.message,
         { latencyMs: res.latencyMs },
@@ -285,35 +285,35 @@ export function TecnicoDiagnosticsView({ currentUser }: TecnicoDiagnosticsViewPr
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
                 <MessageCircle className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Probar CallMeBot WhatsApp</h3>
-                <p className="text-xs text-slate-500">Edge Function: whatsapp-arqueo-alert</p>
+                <h3 className="text-sm font-bold text-slate-900">Probar Telegram Bot API</h3>
+                <p className="text-xs text-slate-500">Edge Function: telegram-alert</p>
               </div>
             </div>
-            {statusChip(waCheck?.ok)}
+            {statusChip(telegramCheck?.ok)}
           </div>
 
-          {waCheck && (
-            <p className={`rounded-xl px-3 py-2 text-xs font-medium ${waCheck.ok ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'}`}>
-              {waCheck.message}
+          {telegramCheck && (
+            <p className={`rounded-xl px-3 py-2 text-xs font-medium ${telegramCheck.ok ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'}`}>
+              {telegramCheck.message}
             </p>
           )}
 
           <button
             type="button"
-            disabled={busyAction === 'wa'}
-            onClick={() => void handleTestWhatsApp()}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60"
+            disabled={busyAction === 'telegram'}
+            onClick={() => void handleTestTelegram()}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-bold text-sky-700 hover:bg-sky-100 disabled:opacity-60"
           >
-            {busyAction === 'wa' ? (
+            {busyAction === 'telegram' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <MessageCircle className="h-4 w-4" />
             )}
-            Enviar WhatsApp de prueba a CallMeBot
+            Enviar alerta de prueba a Telegram
           </button>
         </div>
       </section>
