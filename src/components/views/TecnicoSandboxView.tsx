@@ -1,14 +1,21 @@
 import {
   ArrowLeftRight,
+  BarChart3,
   ClipboardCheck,
   FlaskConical,
   LayoutDashboard,
   RotateCcw,
+  Settings,
+  Shield,
+  UserCheck,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { OverrideSystemConfigProvider } from '../../context/SystemConfigContext';
 import { sandboxCashService } from '../../services/sandboxCashService';
 import type {
+  AlertSettings,
   ArqueoRecord,
+  CashFlowFilters,
   CashMovement,
   CashSummary,
   Category,
@@ -17,17 +24,23 @@ import type {
   CreateTransferInput,
   MovementFilters,
   MovementType,
+  SystemConfig,
+  SystemConfigPatch,
 } from '../../types/cash';
 import { ArqueoReceiptModal } from '../arqueo/ArqueoReceiptModal';
+import { CategoryManagerModal } from '../movements/CategoryManagerModal';
 import { MovementDetailModal } from '../movements/MovementDetailModal';
 import { MovementModal } from '../movements/MovementModal';
 import { TransferModal } from '../movements/TransferModal';
 import { VoidMovementModal } from '../movements/VoidMovementModal';
 import { ArqueoView } from './ArqueoView';
+import { ConfiguracionView } from './ConfiguracionView';
 import { DashboardView } from './DashboardView';
 import { MovementsView } from './MovementsView';
+import { ReportsView } from './ReportsView';
 
-type SandboxTab = 'inicio' | 'movimientos' | 'arqueo';
+type SandboxTab = 'inicio' | 'movimientos' | 'arqueo' | 'reportes' | 'configuracion';
+type SimulatedRole = 'ADMIN' | 'OPERADOR';
 
 const DEFAULT_FILTERS: MovementFilters = {
   search: '',
@@ -37,43 +50,78 @@ const DEFAULT_FILTERS: MovementFilters = {
   status: 'TODOS',
 };
 
+const DISABLED_SANDBOX_ALERTS: AlertSettings = {
+  telegramEnabled: false,
+  notifyMovements: false,
+  notifyTransfers: false,
+  notifyVoids: false,
+  notifyArqueos: false,
+  updatedAt: '',
+};
+
 interface TecnicoSandboxViewProps {
   onNotify: (title: string, description?: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
 export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
+  const [simulatedRole, setSimulatedRole] = useState<SimulatedRole>('ADMIN');
   const [tab, setTab] = useState<SandboxTab>('inicio');
   const [summary, setSummary] = useState<CashSummary | null>(null);
   const [recent, setRecent] = useState<CashMovement[]>([]);
   const [movements, setMovements] = useState<CashMovement[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [arqueos, setArqueos] = useState<ArqueoRecord[]>([]);
+  const [sandboxConfig, setSandboxConfig] = useState<SystemConfig | null>(null);
   const [filters, setFilters] = useState<MovementFilters>(DEFAULT_FILTERS);
+  const [reportsInitialTab, setReportsInitialTab] = useState<'flujo' | 'arqueos'>('flujo');
 
   const [movementModal, setMovementModal] = useState<{ open: boolean; type: MovementType }>({
     open: false,
     type: 'ENTRADA',
   });
   const [transferOpen, setTransferOpen] = useState(false);
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [selectedMovement, setSelectedMovement] = useState<CashMovement | null>(null);
   const [movementToVoid, setMovementToVoid] = useState<CashMovement | null>(null);
   const [selectedArqueo, setSelectedArqueo] = useState<ArqueoRecord | null>(null);
 
+  const isSimAdmin = simulatedRole === 'ADMIN';
+
   const refresh = useCallback(async (currentFilters: MovementFilters = filters) => {
-    const [nextSummary, nextRecent, nextMovs, nextCats] = await Promise.all([
-      sandboxCashService.getSummary(),
-      sandboxCashService.getRecentMovements(10),
-      sandboxCashService.getMovements(currentFilters),
-      sandboxCashService.getCategories(),
-    ]);
+    const [nextSummary, nextRecent, nextMovs, nextCats, nextArqueos, nextConfig] =
+      await Promise.all([
+        sandboxCashService.getSummary(),
+        sandboxCashService.getRecentMovements(10),
+        sandboxCashService.getMovements(currentFilters),
+        sandboxCashService.getCategories(),
+        sandboxCashService.getArqueos(),
+        sandboxCashService.getSystemConfig(),
+      ]);
     setSummary(nextSummary);
     setRecent(nextRecent);
     setMovements(nextMovs);
     setCategories(nextCats);
+    setArqueos(nextArqueos);
+    setSandboxConfig(nextConfig);
   }, [filters]);
 
   useEffect(() => {
     void refresh(DEFAULT_FILTERS);
   }, []);
+
+  const handleSwitchRole = (nextRole: SimulatedRole) => {
+    setSimulatedRole(nextRole);
+    if (nextRole === 'OPERADOR' && (tab === 'reportes' || tab === 'configuracion')) {
+      setTab('inicio');
+    }
+    onNotify(
+      `Vista Sandbox: ${nextRole}`,
+      nextRole === 'ADMIN'
+        ? 'Ves exactamente lo mismo que el Administrador (saldos, reportes, configuración).'
+        : 'Ves exactamente lo mismo que un Operador (saldo oculto, sin anulaciones ni reportes).',
+      'info'
+    );
+  };
 
   const handleReset = async () => {
     await sandboxCashService.resetSeedData();
@@ -82,10 +130,22 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
     onNotify('Sandbox reiniciado', 'Se restauraron los datos ficticios de prueba.', 'info');
   };
 
+  const handleUpdateSandboxConfig = useCallback(
+    async (patch: SystemConfigPatch): Promise<SystemConfig> => {
+      const updated = await sandboxCashService.updateSystemConfig(patch);
+      setSandboxConfig(updated);
+      return updated;
+    },
+    []
+  );
+
   const handleCreateMovement = async (input: CreateMovementInput) => {
-    await sandboxCashService.createMovement({ ...input, createdBy: 'Técnico Sandbox' });
+    await sandboxCashService.createMovement({
+      ...input,
+      createdBy: isSimAdmin ? 'Admin Sandbox' : 'Operador Sandbox',
+    });
     await refresh(filters);
-    onNotify('Prueba registrada en Sandbox', 'No afectó las cuentas reales.', 'success');
+    onNotify('Prueba registrada en Sandbox', 'No afectó las cuentas reales ni Telegram.', 'success');
   };
 
   const handleCreateTransfer = async (input: CreateTransferInput) => {
@@ -95,158 +155,266 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
   };
 
   const handleVoid = async (id: string, reason: string) => {
-    await sandboxCashService.voidMovement(id, { reason, voidedBy: 'Técnico Sandbox' });
+    if (!isSimAdmin) return;
+    await sandboxCashService.voidMovement(id, { reason, voidedBy: 'Admin Sandbox' });
     await refresh(filters);
     onNotify('Movimiento sandbox anulado', undefined, 'info');
+  };
+
+  const handleCreateCategory = async (name: string, suggestedType?: MovementType) => {
+    await sandboxCashService.createCategory(name, suggestedType);
+    setCategories(await sandboxCashService.getCategories());
+    onNotify('Categoría agregada (Sandbox)', undefined, 'success');
+  };
+
+  const handleUpdateCategory = async (
+    id: string,
+    patch: Partial<Pick<Category, 'name' | 'isActive' | 'suggestedType'>>
+  ) => {
+    await sandboxCashService.updateCategory(id, patch);
+    setCategories(await sandboxCashService.getCategories());
+    onNotify('Categoría actualizada (Sandbox)', undefined, 'success');
   };
 
   const handleArqueo = async (input: CreateArqueoInput): Promise<ArqueoRecord> => {
     const rec = await sandboxCashService.createArqueo(input);
     await refresh(filters);
-    onNotify(`Arqueo sandbox ${rec.folio}`, 'Prueba completada sin tocar Supabase.', 'info');
+    onNotify(`Arqueo sandbox ${rec.folio}`, 'Prueba completada sin tocar Supabase ni Telegram.', 'info');
     return rec;
   };
 
-  if (!summary) return null;
+  const handleLoadCashFlow = useCallback(async (cfFilters: CashFlowFilters) => {
+    return sandboxCashService.getCashFlowReport(cfFilters);
+  }, []);
+
+  if (!summary || !sandboxConfig) return null;
+
+  const visibleTabs: Array<{ id: SandboxTab; label: string; icon: typeof LayoutDashboard }> = [
+    { id: 'inicio', label: 'Inicio', icon: LayoutDashboard },
+    { id: 'movimientos', label: 'Movimientos', icon: ArrowLeftRight },
+    { id: 'arqueo', label: 'Arqueo Ciego', icon: ClipboardCheck },
+    ...(isSimAdmin
+      ? [
+          { id: 'reportes' as const, label: 'Reportes', icon: BarChart3 },
+          { id: 'configuracion' as const, label: 'Configuración', icon: Settings },
+        ]
+      : []),
+  ];
 
   return (
-    <div className="space-y-5">
-      {/* Fixed Amber/Purple Warning Banner */}
-      <div className="sticky top-16 z-10 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 via-purple-50 to-amber-50 px-5 py-3.5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-purple-600 text-white">
-            <FlaskConical className="h-4 w-4" />
+    <OverrideSystemConfigProvider
+      config={sandboxConfig}
+      simulatedRole={simulatedRole}
+      onUpdate={handleUpdateSandboxConfig}
+    >
+      <div className="space-y-5">
+        {/* Warning Banner + Role Switcher (ADMIN / OPERADOR) */}
+        <div className="flex flex-col gap-3 rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 via-purple-50 to-amber-50 px-4 py-3.5 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-purple-600 text-white">
+              <FlaskConical className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold tracking-wide text-purple-900 sm:text-sm">
+                MODO SANDBOX TÉCNICO — Sin impacto real ni alertas Telegram
+              </p>
+              <p className="text-[11px] text-purple-700">
+                Simulando: <strong>{sandboxConfig.nombreNegocio}</strong> · {sandboxConfig.subtituloNegocio}
+              </p>
+            </div>
           </div>
-          <p className="text-xs font-extrabold tracking-wide text-purple-900 sm:text-sm">
-            MODO SANDBOX TÉCNICO — Ninguna acción aquí afecta las cuentas reales
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Realistic Role Switcher */}
+            <div className="inline-flex rounded-xl border border-purple-200 bg-white p-1">
+              <button
+                type="button"
+                onClick={() => handleSwitchRole('ADMIN')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  isSimAdmin
+                    ? 'bg-[#00B19D] text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Shield className="h-3.5 w-3.5" />
+                ADMIN
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchRole('OPERADOR')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  !isSimAdmin
+                    ? 'bg-slate-800 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <UserCheck className="h-3.5 w-3.5" />
+                OPERADOR
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleReset()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-bold text-purple-700 transition-colors hover:bg-purple-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reiniciar
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleReset()}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-purple-200 bg-white px-3.5 py-2 text-xs font-bold text-purple-700 transition-colors hover:bg-purple-50"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          Reiniciar datos de prueba
-        </button>
-      </div>
+        {/* Full-app realistic navigation tabs */}
+        <div className="flex flex-wrap gap-1 rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-xs">
+          {visibleTabs.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all ${
+                  active
+                    ? 'bg-[#E6F7F5] text-[#008575]'
+                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
 
-      {/* Internal Sandbox tabs */}
-      <div className="inline-flex rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-xs">
-        {(
-          [
-            { id: 'inicio', label: 'Inicio (Demo)', icon: LayoutDashboard },
-            { id: 'movimientos', label: 'Movimientos (Demo)', icon: ArrowLeftRight },
-            { id: 'arqueo', label: 'Arqueo Ciego (Demo)', icon: ClipboardCheck },
-          ] as const
-        ).map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all ${
-                active
-                  ? 'bg-purple-100 text-purple-800'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
+        {tab === 'inicio' && (
+          <DashboardView
+            summary={summary}
+            recentMovements={recent}
+            canViewLiveBalance={isSimAdmin}
+            onQuickCreate={(type) => setMovementModal({ open: true, type })}
+            onOpenTransfer={() => setTransferOpen(true)}
+            onViewAllMovements={() => setTab('movimientos')}
+            onSelectMovement={setSelectedMovement}
+          />
+        )}
 
-      {tab === 'inicio' && (
-        <DashboardView
-          summary={summary}
-          recentMovements={recent}
-          canViewLiveBalance={true}
-          onQuickCreate={(type) => setMovementModal({ open: true, type })}
-          onOpenTransfer={() => setTransferOpen(true)}
-          onViewAllMovements={() => setTab('movimientos')}
-          onSelectMovement={setSelectedMovement}
-        />
-      )}
+        {tab === 'movimientos' && (
+          <MovementsView
+            movements={movements}
+            categories={categories}
+            companyName={`${sandboxConfig.nombreNegocio} (SANDBOX)`}
+            exchangeRate={summary.exchangeRateVesPerUsd}
+            filters={filters}
+            canVoidMovements={isSimAdmin}
+            canEditCategories={isSimAdmin}
+            onChangeFilters={async (next) => {
+              setFilters(next);
+              const list = await sandboxCashService.getMovements(next);
+              setMovements(list);
+            }}
+            onQuickCreate={(type) => setMovementModal({ open: true, type })}
+            onOpenTransfer={() => setTransferOpen(true)}
+            onSelectMovement={setSelectedMovement}
+            onPreviewReceipt={() =>
+              onNotify('Sandbox', 'No se suben archivos reales al Storage.', 'info')
+            }
+            onRequestVoid={setMovementToVoid}
+            onOpenCategoryManager={() => setCategoryManagerOpen(true)}
+          />
+        )}
 
-      {tab === 'movimientos' && (
-        <MovementsView
-          movements={movements}
+        {tab === 'arqueo' && (
+          <ArqueoView
+            exchangeRate={summary.exchangeRateVesPerUsd}
+            activeUserName={isSimAdmin ? 'Admin Sandbox' : 'Operador Sandbox'}
+            canEditResponsible={isSimAdmin}
+            canViewArqueoHistory={isSimAdmin}
+            onSubmitArqueo={handleArqueo}
+            onOpenReceipt={setSelectedArqueo}
+            onGoToReports={() => {
+              setReportsInitialTab('arqueos');
+              setTab('reportes');
+            }}
+          />
+        )}
+
+        {tab === 'reportes' && isSimAdmin && (
+          <ReportsView
+            initialTab={reportsInitialTab}
+            companyName={`${sandboxConfig.nombreNegocio} (SANDBOX)`}
+            categories={categories}
+            arqueos={arqueos}
+            canViewArqueoHistory={true}
+            onLoadCashFlow={handleLoadCashFlow}
+            onSelectArqueo={setSelectedArqueo}
+          />
+        )}
+
+        {tab === 'configuracion' && isSimAdmin && (
+          <ConfiguracionView
+            alertSettings={DISABLED_SANDBOX_ALERTS}
+            categoriesCount={categories.length}
+            onOpenCategoryManager={() => setCategoryManagerOpen(true)}
+            onOpenTelegramModal={() =>
+              onNotify(
+                'Telegram desactivado en Sandbox',
+                'El Modo Sandbox nunca envía alertas reales a Telegram.',
+                'info'
+              )
+            }
+            onNotify={onNotify}
+          />
+        )}
+
+        {/* Reused real modals wired exclusively to sandboxCashService */}
+        <MovementModal
+          open={movementModal.open}
+          initialType={movementModal.type}
           categories={categories}
-          companyName="SANDBOX PRUEBAS (FICTICIO)"
           exchangeRate={summary.exchangeRateVesPerUsd}
-          filters={filters}
-          canVoidMovements={true}
-          canEditCategories={false}
-          onChangeFilters={async (next) => {
-            setFilters(next);
-            const list = await sandboxCashService.getMovements(next);
-            setMovements(list);
-          }}
-          onQuickCreate={(type) => setMovementModal({ open: true, type })}
-          onOpenTransfer={() => setTransferOpen(true)}
-          onSelectMovement={setSelectedMovement}
-          onPreviewReceipt={() => onNotify('Sandbox', 'No se suben archivos reales al Storage.', 'info')}
+          canEditCategories={isSimAdmin}
+          onClose={() => setMovementModal((prev) => ({ ...prev, open: false }))}
+          onSubmit={handleCreateMovement}
+          onOpenCategoryManager={() => setCategoryManagerOpen(true)}
+        />
+
+        <TransferModal
+          open={transferOpen}
+          exchangeRate={summary.exchangeRateVesPerUsd}
+          onClose={() => setTransferOpen(false)}
+          onSubmit={handleCreateTransfer}
+        />
+
+        <CategoryManagerModal
+          open={categoryManagerOpen && isSimAdmin}
+          categories={categories}
+          onClose={() => setCategoryManagerOpen(false)}
+          onCreateCategory={handleCreateCategory}
+          onUpdateCategory={handleUpdateCategory}
+        />
+
+        <MovementDetailModal
+          movement={selectedMovement}
+          canVoidMovements={isSimAdmin}
+          onClose={() => setSelectedMovement(null)}
           onRequestVoid={setMovementToVoid}
-          onOpenCategoryManager={() => undefined}
+          onPreviewReceipt={() => onNotify('Sandbox', 'No hay archivos reales en Sandbox.', 'info')}
         />
-      )}
 
-      {tab === 'arqueo' && (
-        <ArqueoView
-          exchangeRate={summary.exchangeRateVesPerUsd}
-          activeUserName="Técnico Sandbox"
-          canEditResponsible={true}
-          canViewArqueoHistory={false}
-          onSubmitArqueo={handleArqueo}
-          onOpenReceipt={setSelectedArqueo}
-          onGoToReports={() => undefined}
+        <VoidMovementModal
+          movement={movementToVoid}
+          onClose={() => setMovementToVoid(null)}
+          onConfirmVoid={handleVoid}
         />
-      )}
 
-      {/* Reused real modals wired exclusively to sandboxCashService */}
-      <MovementModal
-        open={movementModal.open}
-        initialType={movementModal.type}
-        categories={categories}
-        exchangeRate={summary.exchangeRateVesPerUsd}
-        canEditCategories={false}
-        onClose={() => setMovementModal((prev) => ({ ...prev, open: false }))}
-        onSubmit={handleCreateMovement}
-        onOpenCategoryManager={() => undefined}
-      />
-
-      <TransferModal
-        open={transferOpen}
-        exchangeRate={summary.exchangeRateVesPerUsd}
-        onClose={() => setTransferOpen(false)}
-        onSubmit={handleCreateTransfer}
-      />
-
-      <MovementDetailModal
-        movement={selectedMovement}
-        canVoidMovements={true}
-        onClose={() => setSelectedMovement(null)}
-        onRequestVoid={setMovementToVoid}
-        onPreviewReceipt={() => onNotify('Sandbox', 'No hay archivos reales en Sandbox.', 'info')}
-      />
-
-      <VoidMovementModal
-        movement={movementToVoid}
-        onClose={() => setMovementToVoid(null)}
-        onConfirmVoid={handleVoid}
-      />
-
-      <ArqueoReceiptModal
-        arqueo={selectedArqueo}
-        companyName="SANDBOX PRUEBAS (FICTICIO)"
-        cashRegisterName="Caja Sandbox Aislada"
-        onClose={() => setSelectedArqueo(null)}
-      />
-    </div>
+        <ArqueoReceiptModal
+          arqueo={selectedArqueo}
+          companyName={`${sandboxConfig.nombreNegocio} (SANDBOX)`}
+          cashRegisterName={sandboxConfig.subtituloNegocio}
+          onClose={() => setSelectedArqueo(null)}
+        />
+      </div>
+    </OverrideSystemConfigProvider>
   );
 }

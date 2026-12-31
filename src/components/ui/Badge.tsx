@@ -4,13 +4,14 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   Banknote,
-  Building2,
   CheckCircle2,
   Coins,
   Scale,
   TrendingDown,
   TrendingUp,
+  Vault,
 } from 'lucide-react';
+import { useSystemConfig } from '../../context/SystemConfigContext';
 import type {
   ArqueoDifferenceStatus,
   MovementOrigin,
@@ -18,15 +19,14 @@ import type {
   MovementType,
   PaymentMethod,
 } from '../../types/cash';
-import { PAYMENT_METHOD_META } from '../../types/cash';
 
 export function MethodBadge({ method }: { method: PaymentMethod }) {
-  const meta = PAYMENT_METHOD_META[method];
+  const { getMethodLabel } = useSystemConfig();
 
   const styles: Record<PaymentMethod, string> = {
     EFECTIVO_USD: 'bg-emerald-50 text-emerald-700 border-emerald-200/70',
     EFECTIVO_VES: 'bg-sky-50 text-sky-700 border-sky-200/70',
-    DIGITAL: 'bg-violet-50 text-violet-700 border-violet-200/70',
+    BOVEDA: 'bg-violet-50 text-violet-700 border-violet-200/70',
   };
 
   const Icon =
@@ -34,14 +34,14 @@ export function MethodBadge({ method }: { method: PaymentMethod }) {
       ? Banknote
       : method === 'EFECTIVO_VES'
       ? Coins
-      : Building2;
+      : Vault;
 
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${styles[method]}`}
     >
       <Icon className="h-3.5 w-3.5 opacity-80" />
-      {meta.shortLabel}
+      {getMethodLabel(method)}
     </span>
   );
 }

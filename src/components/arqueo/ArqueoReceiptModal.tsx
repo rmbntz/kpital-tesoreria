@@ -1,7 +1,7 @@
 import { Printer, Scale, Wallet, X } from 'lucide-react';
 import { useEffect } from 'react';
 import type { ArqueoRecord } from '../../types/cash';
-import { PAYMENT_METHOD_META } from '../../types/cash';
+import { useSystemConfig } from '../../context/SystemConfigContext';
 import {
   formatByMethod,
   formatCurrency,
@@ -23,6 +23,7 @@ export function ArqueoReceiptModal({
   cashRegisterName,
   onClose,
 }: ArqueoReceiptModalProps) {
+  const { getMethodLabel } = useSystemConfig();
   useEffect(() => {
     if (!arqueo) return;
     document.body.classList.add('printing-receipt');
@@ -181,12 +182,12 @@ export function ArqueoReceiptModal({
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0]">
                   {arqueo.methods.map((item) => {
-                    const meta = PAYMENT_METHOD_META[item.method];
+                    const label = getMethodLabel(item.method);
                     const isShort = item.difference < 0;
                     return (
                       <tr key={item.method}>
                         <td className="px-4 py-3 font-semibold text-slate-900">
-                          {meta.label}
+                          {label}
                           {item.reference && (
                             <p className="text-[11px] font-normal text-slate-400">
                               Ref: {item.reference}
@@ -233,18 +234,18 @@ export function ArqueoReceiptModal({
               {arqueo.methods
                 .filter(
                   (m) =>
-                    m.method !== 'DIGITAL' &&
+                    m.method !== 'BOVEDA' &&
                     ((m.denominations && m.denominations.length > 0) || (m.looseAmount ?? 0) > 0)
                 )
                 .map((m) => {
-                  const meta = PAYMENT_METHOD_META[m.method];
+                  const label = getMethodLabel(m.method);
                   return (
                     <div
                       key={m.method}
                       className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/70 p-4"
                     >
                       <h4 className="mb-2 text-xs font-bold text-slate-800">
-                        Desglose de Billetes — {meta.label}
+                        Desglose de Billetes — {label}
                       </h4>
                       <table className="w-full text-xs">
                         <thead>
@@ -258,7 +259,7 @@ export function ArqueoReceiptModal({
                           {(m.denominations ?? []).map((line) => (
                             <tr key={line.denomination}>
                               <td className="py-1 font-medium text-slate-700 tabular-nums">
-                                {meta.currency === 'VES'
+                                {m.method === 'EFECTIVO_VES'
                                   ? `Bs. ${line.denomination}`
                                   : `$${line.denomination}`}
                               </td>

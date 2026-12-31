@@ -2,7 +2,6 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Banknote,
-  Building2,
   Camera,
   Coins,
   FileText,
@@ -12,9 +11,12 @@ import {
   Plus,
   Settings2,
   Trash2,
+  Vault,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from '../../context/AuthContext';
+import { useSystemConfig } from '../../context/SystemConfigContext';
 import { cashService } from '../../services/cashService';
 import type {
   Category,
@@ -117,6 +119,10 @@ export function MovementModal({
   if (!open) return null;
 
   const isIn = type === 'ENTRADA';
+  const { role } = useAuth();
+  const { config, simulatedRole, getMethodLabel } = useSystemConfig();
+  const effectiveRole = simulatedRole ?? role;
+  const canWithdrawBoveda = effectiveRole === 'ADMIN' || config.operadorPuedeSacarBoveda;
   const methodMeta = PAYMENT_METHOD_META[method];
   const parsedAmount = Number(amountRaw.replace(',', '.'));
   const showUsdHint =
@@ -297,20 +303,27 @@ export function MovementModal({
             </label>
             <div className="grid grid-cols-3 gap-2">
               {PAYMENT_METHODS_ORDER.map((code) => {
-                const meta = PAYMENT_METHOD_META[code];
                 const selected = method === code;
+                const blockedOutflow =
+                  code === 'BOVEDA' && type === 'SALIDA' && !canWithdrawBoveda;
                 const Icon =
                   code === 'EFECTIVO_USD'
                     ? Banknote
                     : code === 'EFECTIVO_VES'
                     ? Coins
-                    : Building2;
+                    : Vault;
                 return (
                   <button
                     key={code}
                     type="button"
+                    disabled={blockedOutflow}
+                    title={
+                      blockedOutflow
+                        ? `El administrador desactivó las salidas de ${getMethodLabel('BOVEDA')} para operadores`
+                        : undefined
+                    }
                     onClick={() => setMethod(code)}
-                    className={`flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-center transition-all ${
+                    className={`flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-center transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
                       selected
                         ? 'border-[#00B19D] bg-[#E6F7F5] text-[#008575] ring-2 ring-[#00B19D]/15'
                         : 'border-[#E2E8F0] bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
@@ -318,7 +331,7 @@ export function MovementModal({
                   >
                     <Icon className={`h-4 w-4 ${selected ? 'text-[#00B19D]' : 'text-slate-400'}`} />
                     <span className="text-xs font-semibold leading-tight">
-                      {meta.shortLabel}
+                      {getMethodLabel(code)}
                     </span>
                   </button>
                 );

@@ -15,12 +15,14 @@ import { TransferModal } from './components/movements/TransferModal';
 import { VoidMovementModal } from './components/movements/VoidMovementModal';
 import { ToastStack, type ToastItem, type ToastTone } from './components/ui/Toast';
 import { ArqueoView } from './components/views/ArqueoView';
+import { ConfiguracionView } from './components/views/ConfiguracionView';
 import { DashboardView } from './components/views/DashboardView';
 import { MovementsView } from './components/views/MovementsView';
 import { ReportsView } from './components/views/ReportsView';
 import { TecnicoDiagnosticsView } from './components/views/TecnicoDiagnosticsView';
 import { TecnicoSandboxView } from './components/views/TecnicoSandboxView';
 import { useAuth } from './context/AuthContext';
+import { useSystemConfig } from './context/SystemConfigContext';
 import { supabase } from './lib/supabase';
 import { cashService } from './services/cashService';
 import type {
@@ -62,6 +64,7 @@ export function App() {
     loading: authLoading,
     signOut,
   } = useAuth();
+  const { config: systemConfig } = useSystemConfig();
   const [activeRoute, setActiveRoute] = useState<AppRoute>('inicio');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -502,7 +505,9 @@ export function App() {
     );
   }
 
-  const companyName = settings?.companyName ?? 'Mi Empresa, C.A.';
+  const companyName = systemConfig.nombreNegocio || settings?.companyName || 'KPITAL';
+  const cashRegisterName =
+    systemConfig.subtituloNegocio || settings?.cashRegisterName || 'Tesorería de Caja Única';
   const currentRate =
     summary?.exchangeRateVesPerUsd ?? settings?.exchangeRateVesPerUsd ?? 54.8;
 
@@ -516,7 +521,7 @@ export function App() {
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         companyName={companyName}
-        cashRegisterName={settings?.cashRegisterName ?? 'Caja Única Principal'}
+        cashRegisterName={cashRegisterName}
       />
 
       <div className="flex min-w-0 flex-1 flex-col lg:h-screen lg:overflow-hidden">
@@ -614,6 +619,16 @@ export function App() {
                   onSelectArqueo={(record) => setSelectedArqueo(record)}
                 />
               )}
+
+              {activeRoute === 'configuracion' && permissions.canVoidMovements && (
+                <ConfiguracionView
+                  alertSettings={alertSettings}
+                  categoriesCount={categories.length}
+                  onOpenCategoryManager={() => setCategoryManagerOpen(true)}
+                  onOpenTelegramModal={() => setTelegramModalOpen(true)}
+                  onNotify={pushToast}
+                />
+              )}
             </>
           )}
           </div>
@@ -670,7 +685,7 @@ export function App() {
       <ArqueoReceiptModal
         arqueo={selectedArqueo}
         companyName={companyName}
-        cashRegisterName={settings?.cashRegisterName ?? 'Caja Única Principal'}
+        cashRegisterName={cashRegisterName}
         onClose={() => setSelectedArqueo(null)}
       />
 

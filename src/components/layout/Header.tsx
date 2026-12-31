@@ -39,6 +39,10 @@ const ROUTE_TITLES: Record<AppRoute, { title: string; subtitle: string }> = {
     title: 'Reportes',
     subtitle: 'Flujo de caja e historial auditable de arqueos',
   },
+  configuracion: {
+    title: 'Configuración',
+    subtitle: 'Identidad del negocio, permisos de bóveda y alertas',
+  },
   diagnostico: {
     title: 'Diagnóstico del Sistema',
     subtitle: 'Monitoreo técnico aislado (sin acceso a datos financieros)',

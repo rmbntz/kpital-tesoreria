@@ -13,6 +13,7 @@ import {
   Settings2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useSystemConfig } from '../../context/SystemConfigContext';
 import type {
   CashMovement,
   Category,
@@ -22,7 +23,6 @@ import type {
   PaymentMethod,
 } from '../../types/cash';
 import {
-  PAYMENT_METHOD_META,
   PAYMENT_METHODS_ORDER,
 } from '../../types/cash';
 import {
@@ -70,6 +70,7 @@ export function MovementsView({
   onRequestVoid,
   onOpenCategoryManager,
 }: MovementsViewProps) {
+  const { getMethodLabel, getMethodLabelsMap } = useSystemConfig();
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
 
   const hasActiveFilters = Boolean(
@@ -185,7 +186,7 @@ export function MovementsView({
           <button
             type="button"
             disabled={movements.length === 0}
-            onClick={() => exportMovementsToExcel(movements)}
+            onClick={() => exportMovementsToExcel(movements, 'movimientos', getMethodLabelsMap())}
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
             title="Exportar a Excel (.xlsx)"
           >
@@ -196,7 +197,7 @@ export function MovementsView({
           <button
             type="button"
             disabled={movements.length === 0}
-            onClick={() => exportMovementsToPdf(movements, companyName)}
+            onClick={() => exportMovementsToPdf(movements, companyName, getMethodLabelsMap())}
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
             title="Exportar a PDF"
           >
@@ -330,7 +331,7 @@ export function MovementsView({
               <option value="TODOS">Todos</option>
               {PAYMENT_METHODS_ORDER.map((code) => (
                 <option key={code} value={code}>
-                  {PAYMENT_METHOD_META[code].label}
+                  {getMethodLabel(code)}
                 </option>
               ))}
             </select>

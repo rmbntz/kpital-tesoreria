@@ -1,6 +1,5 @@
 import { Ban, Calendar, FileText, Hash, Paperclip, ShieldAlert, Tag, User, X } from 'lucide-react';
 import type { CashMovement } from '../../types/cash';
-import { PAYMENT_METHOD_META } from '../../types/cash';
 import { formatByMethod, formatCurrency, formatDateTime, formatExchangeRate, toUsdEquivalent } from '../../utils/format';
 import { parseReceiptPaths } from '../../utils/receiptPaths';
 import { MethodBadge, OriginBadge, StatusBadge, TypeBadge } from '../ui/Badge';
@@ -24,7 +23,6 @@ export function MovementDetailModal({
 
   const isVoided = movement.status === 'ANULADO';
   const isIn = movement.type === 'ENTRADA';
-  const meta = PAYMENT_METHOD_META[movement.method];
 
   return (
     <div
@@ -70,7 +68,7 @@ export function MovementDetailModal({
               {isIn ? '+' : '-'}
               {formatByMethod(movement.amount, movement.method)}
             </p>
-            {meta.currency === 'VES' && (
+            {movement.currency === 'VES' && (
               <p className="mt-1 text-xs text-slate-500 tabular-nums">
                 Equivalente al registro:{' '}
                 {formatCurrency(

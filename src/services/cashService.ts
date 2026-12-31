@@ -24,6 +24,8 @@ import type {
   MovementStatus,
   MovementType,
   PaymentMethod,
+  SystemConfig,
+  SystemConfigPatch,
   TransferResult,
   TreasurySettings,
   VoidMovementInput,
@@ -773,6 +775,97 @@ class SupabaseCashService implements ICashService {
     return data.signedUrl;
   }
 
+  async getSystemConfig(): Promise<SystemConfig> {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('configuracion_sistema')
+      .select(
+        'nombre_negocio, subtitulo_negocio, etiqueta_usd, etiqueta_ves, etiqueta_boveda, boveda_en_arqueo_operador, operador_puede_sacar_boveda, updated_at'
+      )
+      .eq('id', 1)
+      .maybeSingle<{
+        nombre_negocio: string;
+        subtitulo_negocio: string;
+        etiqueta_usd: string;
+        etiqueta_ves: string;
+        etiqueta_boveda: string;
+        boveda_en_arqueo_operador: boolean;
+        operador_puede_sacar_boveda: boolean;
+        updated_at: string;
+      }>();
+
+    if (error || !data) {
+      return {
+        nombreNegocio: 'KPITAL',
+        subtituloNegocio: 'Tesorería de Caja Única',
+        etiquetaUsd: 'Efectivo USD',
+        etiquetaVes: 'Efectivo VES',
+        etiquetaBoveda: 'Bóveda',
+        bovedaEnArqueoOperador: true,
+        operadorPuedeSacarBoveda: true,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    return {
+      nombreNegocio: data.nombre_negocio || 'KPITAL',
+      subtituloNegocio: data.subtitulo_negocio || 'Tesorería de Caja Única',
+      etiquetaUsd: data.etiqueta_usd || 'Efectivo USD',
+      etiquetaVes: data.etiqueta_ves || 'Efectivo VES',
+      etiquetaBoveda: data.etiqueta_boveda || 'Bóveda',
+      bovedaEnArqueoOperador: Boolean(data.boveda_en_arqueo_operador),
+      operadorPuedeSacarBoveda: Boolean(data.operador_puede_sacar_boveda),
+      updatedAt: data.updated_at,
+    };
+  }
+
+  async updateSystemConfig(patch: SystemConfigPatch): Promise<SystemConfig> {
+    const client = requireSupabase();
+    const dbPatch: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+    if (patch.nombreNegocio !== undefined) dbPatch.nombre_negocio = patch.nombreNegocio.trim() || 'KPITAL';
+    if (patch.subtituloNegocio !== undefined) dbPatch.subtitulo_negocio = patch.subtituloNegocio.trim() || 'Tesorería de Caja Única';
+    if (patch.etiquetaUsd !== undefined) dbPatch.etiqueta_usd = patch.etiquetaUsd.trim() || 'Efectivo USD';
+    if (patch.etiquetaVes !== undefined) dbPatch.etiqueta_ves = patch.etiquetaVes.trim() || 'Efectivo VES';
+    if (patch.etiquetaBoveda !== undefined) dbPatch.etiqueta_boveda = patch.etiquetaBoveda.trim() || 'Bóveda';
+    if (patch.bovedaEnArqueoOperador !== undefined) dbPatch.boveda_en_arqueo_operador = patch.bovedaEnArqueoOperador;
+    if (patch.operadorPuedeSacarBoveda !== undefined) dbPatch.operador_puede_sacar_boveda = patch.operadorPuedeSacarBoveda;
+
+    const { data, error } = await client
+      .from('configuracion_sistema')
+      .update(dbPatch)
+      .eq('id', 1)
+      .select(
+        'nombre_negocio, subtitulo_negocio, etiqueta_usd, etiqueta_ves, etiqueta_boveda, boveda_en_arqueo_operador, operador_puede_sacar_boveda, updated_at'
+      )
+      .single<{
+        nombre_negocio: string;
+        subtitulo_negocio: string;
+        etiqueta_usd: string;
+        etiqueta_ves: string;
+        etiqueta_boveda: string;
+        boveda_en_arqueo_operador: boolean;
+        operador_puede_sacar_boveda: boolean;
+        updated_at: string;
+      }>();
+
+    if (error || !data) {
+      throw formatSupabaseError(error ?? {}, 'No se pudo guardar la configuración del sistema.');
+    }
+
+    return {
+      nombreNegocio: data.nombre_negocio,
+      subtituloNegocio: data.subtitulo_negocio,
+      etiquetaUsd: data.etiqueta_usd,
+      etiquetaVes: data.etiqueta_ves,
+      etiquetaBoveda: data.etiqueta_boveda,
+      bovedaEnArqueoOperador: Boolean(data.boveda_en_arqueo_operador),
+      operadorPuedeSacarBoveda: Boolean(data.operador_puede_sacar_boveda),
+      updatedAt: data.updated_at,
+    };
+  }
+
   async getAlertSettings(): Promise<AlertSettings> {
     const client = requireSupabase();
     const { data, error } = await client
@@ -862,7 +955,10 @@ class SupabaseCashService implements ICashService {
     payload: Record<string, unknown>
   ): Promise<void> {
     try {
-      const settings = await this.getAlertSettings();
+      const [settings, sysConfig] = await Promise.all([
+        this.getAlertSettings(),
+        this.getSystemConfig(),
+      ]);
       if (!settings.telegramEnabled) return;
 
       const enabledByType: Record<typeof tipo, boolean> = {
@@ -873,9 +969,35 @@ class SupabaseCashService implements ICashService {
       };
       if (!enabledByType[tipo]) return;
 
+      const labelFor = (m: unknown): string => {
+        if (m === 'EFECTIVO_USD') return sysConfig.etiquetaUsd;
+        if (m === 'EFECTIVO_VES') return sysConfig.etiquetaVes;
+        if (m === 'BOVEDA') return sysConfig.etiquetaBoveda;
+        return String(m ?? '');
+      };
+
+      const enriched: Record<string, unknown> = { ...payload };
+      if (typeof enriched.metodo === 'string') {
+        enriched.metodo_label = labelFor(enriched.metodo);
+      }
+      if (typeof enriched.metodo_origen === 'string') {
+        enriched.metodo_origen_label = labelFor(enriched.metodo_origen);
+      }
+      if (typeof enriched.metodo_destino === 'string') {
+        enriched.metodo_destino_label = labelFor(enriched.metodo_destino);
+      }
+      if (Array.isArray(enriched.resumen_metodos)) {
+        enriched.resumen_metodos = (enriched.resumen_metodos as Array<Record<string, unknown>>).map(
+          (item) => ({
+            ...item,
+            label: labelFor(item.method),
+          })
+        );
+      }
+
       const client = requireSupabase();
       const { data, error } = await client.functions.invoke('telegram-alert', {
-        body: { tipo, ...payload },
+        body: { tipo, ...enriched },
       });
 
       const failed = Boolean(error) || Boolean(data && (data as { ok?: boolean }).ok === false);

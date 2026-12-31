@@ -1,6 +1,6 @@
 export type MovementType = 'ENTRADA' | 'SALIDA';
 
-export type PaymentMethod = 'EFECTIVO_USD' | 'EFECTIVO_VES' | 'DIGITAL';
+export type PaymentMethod = 'EFECTIVO_USD' | 'EFECTIVO_VES' | 'BOVEDA';
 
 export type MovementStatus = 'ACTIVO' | 'ANULADO';
 
@@ -8,7 +8,14 @@ export type MovementOrigin = 'MANUAL' | 'AJUSTE_ARQUEO' | 'TRASLADO';
 
 export type CurrencyCode = 'USD' | 'VES';
 
-export type AppRoute = 'inicio' | 'movimientos' | 'arqueo' | 'reportes' | 'diagnostico' | 'sandbox';
+export type AppRoute =
+  | 'inicio'
+  | 'movimientos'
+  | 'arqueo'
+  | 'reportes'
+  | 'configuracion'
+  | 'diagnostico'
+  | 'sandbox';
 
 export const ARQUEO_CATEGORY_ID = 'cat-ajuste-arqueo';
 
@@ -107,6 +114,19 @@ export interface TransferResult {
   outflow: CashMovement;
   inflow: CashMovement;
 }
+
+export interface SystemConfig {
+  nombreNegocio: string;
+  subtituloNegocio: string;
+  etiquetaUsd: string;
+  etiquetaVes: string;
+  etiquetaBoveda: string;
+  bovedaEnArqueoOperador: boolean;
+  operadorPuedeSacarBoveda: boolean;
+  updatedAt: string;
+}
+
+export type SystemConfigPatch = Partial<Omit<SystemConfig, 'updatedAt'>>;
 
 export interface AlertSettings {
   telegramEnabled: boolean;
@@ -306,20 +326,20 @@ export const PAYMENT_METHOD_META: Record<PaymentMethod, PaymentMethodMeta> = {
     symbol: 'Bs.',
     description: 'Billetes en bolívares en caja física',
   },
-  DIGITAL: {
-    code: 'DIGITAL',
-    label: 'Digital / Banco',
-    shortLabel: 'Digital / Banco',
+  BOVEDA: {
+    code: 'BOVEDA',
+    label: 'Bóveda',
+    shortLabel: 'Bóveda',
     currency: 'USD',
     symbol: '$',
-    description: 'Transferencias, Zelle y cuentas bancarias USD',
+    description: 'Efectivo en USD resguardado en bóveda',
   },
 };
 
 export const PAYMENT_METHODS_ORDER: PaymentMethod[] = [
   'EFECTIVO_USD',
   'EFECTIVO_VES',
-  'DIGITAL',
+  'BOVEDA',
 ];
 
 /**
@@ -342,6 +362,10 @@ export interface ICashService {
 
   getSettings(): Promise<TreasurySettings>;
   updateExchangeRate(rateVesPerUsd: number, source?: string): Promise<TreasurySettings>;
+
+  // Configuración white-label y permisos de Bóveda
+  getSystemConfig(): Promise<SystemConfig>;
+  updateSystemConfig(patch: SystemConfigPatch): Promise<SystemConfig>;
 
   // Canjes / Traslados internos
   createTransfer(input: CreateTransferInput): Promise<TransferResult>;

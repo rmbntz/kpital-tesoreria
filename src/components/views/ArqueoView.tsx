@@ -2,7 +2,6 @@ import {
   AlertTriangle,
   ArrowRight,
   Banknote,
-  Building2,
   Calculator,
   CheckCircle2,
   Coins,
@@ -13,8 +12,10 @@ import {
   Scale,
   ShieldCheck,
   User,
+  Vault,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useSystemConfig } from '../../context/SystemConfigContext';
 import type {
   ArqueoMethodInput,
   ArqueoRecord,
@@ -23,7 +24,6 @@ import type {
   PaymentMethod,
 } from '../../types/cash';
 import {
-  PAYMENT_METHOD_META,
   USD_DENOMINATIONS,
   VES_DENOMINATIONS,
 } from '../../types/cash';
@@ -84,13 +84,16 @@ export function ArqueoView({
   onOpenReceipt,
   onGoToReports,
 }: ArqueoViewProps) {
+  const { config, getMethodLabel } = useSystemConfig();
+  const includeBovedaInArqueo = canEditResponsible || config.bovedaEnArqueoOperador;
+
   // Blind count state
   const [usdCounts, setUsdCounts] = useState<CountsMap>(() => buildEmptyCounts(USD_DENOMINATIONS));
   const [usdLoose, setUsdLoose] = useState('');
   const [vesCounts, setVesCounts] = useState<CountsMap>(() => buildEmptyCounts(VES_DENOMINATIONS));
   const [vesLoose, setVesLoose] = useState('');
-  const [digitalAmountRaw, setDigitalAmountRaw] = useState('');
-  const [digitalRef, setDigitalRef] = useState('');
+  const [bovedaAmountRaw, setBovedaAmountRaw] = useState('');
+  const [bovedaRef, setBovedaRef] = useState('');
 
   const [responsible, setResponsible] = useState(activeUserName);
   const [note, setNote] = useState('');
@@ -115,15 +118,15 @@ export function ArqueoView({
     [vesCounts, vesLoose]
   );
 
-  const digitalTotal = useMemo(
-    () => parseMoneyInput(digitalAmountRaw),
-    [digitalAmountRaw]
+  const bovedaTotal = useMemo(
+    () => (includeBovedaInArqueo ? parseMoneyInput(bovedaAmountRaw) : 0),
+    [bovedaAmountRaw, includeBovedaInArqueo]
   );
 
   const blindTotalUsd = useMemo(() => {
     const vesAsUsd = toUsdEquivalent(vesCalc.total, 'VES', exchangeRate);
-    return addMoney(addMoney(usdCalc.total, vesAsUsd), digitalTotal);
-  }, [usdCalc.total, vesCalc.total, digitalTotal, exchangeRate]);
+    return addMoney(addMoney(usdCalc.total, vesAsUsd), bovedaTotal);
+  }, [usdCalc.total, vesCalc.total, bovedaTotal, exchangeRate]);
 
   const handleCountChange = (
     setter: React.Dispatch<React.SetStateAction<CountsMap>>,
@@ -147,8 +150,8 @@ export function ArqueoView({
     setUsdLoose('');
     setVesCounts(buildEmptyCounts(VES_DENOMINATIONS));
     setVesLoose('');
-    setDigitalAmountRaw('');
-    setDigitalRef('');
+    setBovedaAmountRaw('');
+    setBovedaRef('');
     setNote('');
     setConfirmStep(false);
     setError(null);
@@ -180,11 +183,15 @@ export function ArqueoView({
         denominations: vesCalc.lines,
         looseAmount: vesCalc.loose,
       },
-      {
-        method: 'DIGITAL',
-        countedAmount: round2(digitalTotal),
-        reference: digitalRef.trim() || undefined,
-      },
+      ...(includeBovedaInArqueo
+        ? [
+            {
+              method: 'BOVEDA' as PaymentMethod,
+              countedAmount: round2(bovedaTotal),
+              reference: bovedaRef.trim() || undefined,
+            },
+          ]
+        : []),
     ];
 
     setSubmitting(true);
@@ -350,12 +357,12 @@ export function ArqueoView({
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
                 {closedRecord.methods.map((item) => {
-                  const meta = PAYMENT_METHOD_META[item.method];
+                  const label = getMethodLabel(item.method);
                   const short = item.difference < 0;
                   return (
                     <tr key={item.method}>
                       <td className="px-5 py-3.5 font-semibold text-slate-900">
-                        {meta.label}
+                        {label}
                       </td>
                       <td className="px-4 py-3.5 text-right text-slate-700 tabular-nums">
                         {formatByMethod(item.expectedAmount, item.method)}
@@ -414,7 +421,7 @@ export function ArqueoView({
 
   // ---------------- BLIND COUNTING VIEW (NO SYSTEM BALANCE SHOWN!) ----------------
   const methodTotalIcon = (method: PaymentMethod) =>
-    method === 'EFECTIVO_USD' ? Banknote : method === 'EFECTIVO_VES' ? Coins : Building2;
+    method === 'EFECTIVO_USD' ? Banknote : method === 'EFECTIVO_VES' ? Coins : Vault;
 
   return (
     <div className="space-y-6">
@@ -435,7 +442,7 @@ export function ArqueoView({
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-600">
-              Por seguridad, el sistema <strong>no muestra cuánto dinero espera</strong>. Cuenta tus billetes y verifica el saldo digital; la comparación se revelará únicamente al confirmar el cierre.
+              Por seguridad, el sistema <strong>no muestra cuánto dinero espera</strong>. Cuenta tus billetes{includeBovedaInArqueo ? ` y verifica el saldo de ${getMethodLabel('BOVEDA')}` : ''}; la comparación se revelará únicamente al confirmar el cierre.
             </p>
           </div>
         </div>
@@ -587,55 +594,61 @@ export function ArqueoView({
         </section>
       </div>
 
-      {/* DIGITAL / BANCO + Responsable + Notes */}
+      {/* BOVEDA + Responsable + Notes */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6">
-          <div className="flex items-center gap-3 border-b border-[#E2E8F0] pb-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-50 text-violet-600">
-              <Building2 className="h-5 w-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Digital / Banco</h3>
-              <p className="text-xs text-slate-500">Saldo verificado en banco/Zelle</p>
-            </div>
-          </div>
-
-          <div className="mt-4 space-y-3">
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Monto verificado (USD)
-              </label>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-bold text-slate-400">
-                  $
-                </span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="0.00"
-                  value={digitalAmountRaw}
-                  onChange={(e) => handleDecimalChange(setDigitalAmountRaw, e.target.value)}
-                  className="w-full rounded-xl border border-[#E2E8F0] bg-white py-3 pl-9 pr-4 text-xl font-bold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none focus:ring-4 focus:ring-[#00B19D]/10"
-                />
+        {includeBovedaInArqueo && (
+          <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6">
+            <div className="flex items-center gap-3 border-b border-[#E2E8F0] pb-4">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-50 text-violet-600">
+                <Vault className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">{getMethodLabel('BOVEDA')}</h3>
+                <p className="text-xs text-slate-500">Efectivo USD resguardado</p>
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Referencia de verificación <span className="font-normal text-slate-400">(opcional)</span>
-              </label>
-              <input
-                type="text"
-                placeholder="Ej. Extracto bancario 14:20"
-                value={digitalRef}
-                onChange={(e) => setDigitalRef(e.target.value)}
-                className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#00B19D] focus:outline-none focus:ring-4 focus:ring-[#00B19D]/10"
-              />
-            </div>
-          </div>
-        </section>
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Monto contado (USD)
+                </label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-bold text-slate-400">
+                    $
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={bovedaAmountRaw}
+                    onChange={(e) => handleDecimalChange(setBovedaAmountRaw, e.target.value)}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white py-3 pl-9 pr-4 text-xl font-bold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none focus:ring-4 focus:ring-[#00B19D]/10"
+                  />
+                </div>
+              </div>
 
-        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6 lg:col-span-2 flex flex-col justify-between gap-5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Referencia / Nota <span className="font-normal text-slate-400">(opcional)</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ej. Sobre principal verificado"
+                  value={bovedaRef}
+                  onChange={(e) => setBovedaRef(e.target.value)}
+                  className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#00B19D] focus:outline-none focus:ring-4 focus:ring-[#00B19D]/10"
+                />
+              </div>
+            </div>
+          </section>
+        )}
+
+        <section
+          className={`rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6 flex flex-col justify-between gap-5 ${
+            includeBovedaInArqueo ? 'lg:col-span-2' : 'lg:col-span-3'
+          }`}
+        >
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -699,14 +712,17 @@ export function ArqueoView({
           {/* Blind subtotal chips */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              {(['EFECTIVO_USD', 'EFECTIVO_VES', 'DIGITAL'] as PaymentMethod[]).map((m) => {
+              {(includeBovedaInArqueo
+                ? (['EFECTIVO_USD', 'EFECTIVO_VES', 'BOVEDA'] as PaymentMethod[])
+                : (['EFECTIVO_USD', 'EFECTIVO_VES'] as PaymentMethod[])
+              ).map((m) => {
                 const Icon = methodTotalIcon(m);
                 const val =
                   m === 'EFECTIVO_USD'
                     ? usdCalc.total
                     : m === 'EFECTIVO_VES'
                     ? vesCalc.total
-                    : digitalTotal;
+                    : bovedaTotal;
                 return (
                   <span
                     key={m}
@@ -765,23 +781,25 @@ export function ArqueoView({
 
             <div className="mt-4 space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-xs">
               <div className="flex justify-between">
-                <span className="text-slate-500">Efectivo USD contado</span>
+                <span className="text-slate-500">{getMethodLabel('EFECTIVO_USD')} contado</span>
                 <strong className="text-slate-900 tabular-nums">
                   {formatCurrency(usdCalc.total, 'USD')}
                 </strong>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Efectivo VES contado</span>
+                <span className="text-slate-500">{getMethodLabel('EFECTIVO_VES')} contado</span>
                 <strong className="text-slate-900 tabular-nums">
                   {formatCurrency(vesCalc.total, 'VES')}
                 </strong>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Digital / Banco verificado</span>
-                <strong className="text-slate-900 tabular-nums">
-                  {formatCurrency(digitalTotal, 'USD')}
-                </strong>
-              </div>
+              {includeBovedaInArqueo && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">{getMethodLabel('BOVEDA')} contado</span>
+                  <strong className="text-slate-900 tabular-nums">
+                    {formatCurrency(bovedaTotal, 'USD')}
+                  </strong>
+                </div>
+              )}
               <div className="flex justify-between border-t border-[#E2E8F0] pt-2 text-sm">
                 <span className="font-semibold text-slate-700">Total contado (USD eq.)</span>
                 <strong className="text-[#008575] tabular-nums">

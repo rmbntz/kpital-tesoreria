@@ -1,9 +1,16 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
-import type { CashFlowReport, CashMovement } from '../types/cash';
+import type { CashFlowReport, CashMovement, PaymentMethod } from '../types/cash';
 import { PAYMENT_METHOD_META } from '../types/cash';
 import { formatByMethod, formatCurrency, formatDateTime, round2 } from './format';
+
+function resolveMethodLabel(
+  method: PaymentMethod,
+  labels?: Partial<Record<PaymentMethod, string>>
+): string {
+  return labels?.[method] || PAYMENT_METHOD_META[method].label;
+}
 
 function dateStamp(): string {
   const now = new Date();
@@ -13,13 +20,17 @@ function dateStamp(): string {
   return `${y}-${m}-${d}`;
 }
 
-export function exportMovementsToExcel(movements: CashMovement[], fileLabel = 'movimientos'): void {
+export function exportMovementsToExcel(
+  movements: CashMovement[],
+  fileLabel = 'movimientos',
+  methodLabels?: Partial<Record<PaymentMethod, string>>
+): void {
   const rows = movements.map((m) => ({
     Folio: m.folio,
     Fecha: formatDateTime(m.createdAt),
     Origen: m.origin === 'TRASLADO' ? 'TRASLADO' : m.origin === 'AJUSTE_ARQUEO' ? 'AJUSTE_ARQUEO' : 'MANUAL',
     Dirección: m.type,
-    Método: PAYMENT_METHOD_META[m.method].label,
+    Método: resolveMethodLabel(m.method, methodLabels),
     Moneda: m.currency,
     Monto: round2(m.type === 'ENTRADA' ? m.amount : -m.amount),
     Categoría: m.categoryName,
@@ -39,18 +50,19 @@ export function exportMovementsToExcel(movements: CashMovement[], fileLabel = 'm
 
 export function exportMovementsToPdf(
   movements: CashMovement[],
-  companyName: string
+  companyName: string,
+  methodLabels?: Partial<Record<PaymentMethod, string>>
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
 
   doc.setFontSize(14);
   doc.setTextColor(15, 23, 42);
-  doc.text('KPITAL · Libro de Movimientos de Caja Única', 14, 15);
+  doc.text(`${companyName} · Libro de Movimientos`, 14, 15);
 
   doc.setFontSize(9);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    `${companyName}  ·  Generado: ${formatDateTime(new Date().toISOString())}  ·  Registros: ${movements.length}`,
+    `Generado: ${formatDateTime(new Date().toISOString())}  ·  Registros: ${movements.length}`,
     14,
     21
   );
@@ -65,7 +77,7 @@ export function exportMovementsToPdf(
       m.folio,
       formatDateTime(m.createdAt),
       m.origin === 'TRASLADO' ? `TRASLADO (${m.type === 'ENTRADA' ? '+' : '-'})` : m.origin === 'AJUSTE_ARQUEO' ? 'AJUSTE' : m.type,
-      PAYMENT_METHOD_META[m.method].shortLabel,
+      resolveMethodLabel(m.method, methodLabels),
       m.categoryName,
       m.thirdParty,
       m.reference ?? '—',

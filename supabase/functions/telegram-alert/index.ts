@@ -21,6 +21,7 @@ type TelegramEventType =
 
 interface MethodSummary {
   method: string;
+  label?: string;
   currency: 'USD' | 'VES';
   expected: number;
   counted: number;
@@ -36,6 +37,7 @@ interface MovimientoPayload {
   monto: number;
   moneda: 'USD' | 'VES';
   metodo: string;
+  metodo_label?: string;
   categoria: string;
   tercero: string;
   nota?: string;
@@ -48,9 +50,11 @@ interface TrasladoPayload {
   monto_origen: number;
   moneda_origen: 'USD' | 'VES';
   metodo_origen: string;
+  metodo_origen_label?: string;
   monto_destino: number;
   moneda_destino: 'USD' | 'VES';
   metodo_destino: string;
+  metodo_destino_label?: string;
   tasa?: number;
   nota?: string;
   responsable: string;
@@ -63,6 +67,7 @@ interface AnulacionPayload {
   monto: number;
   moneda: 'USD' | 'VES';
   metodo?: string;
+  metodo_label?: string;
   motivo: string;
   administrador: string;
 }
@@ -105,14 +110,17 @@ function fmt(amount: number, currency: 'USD' | 'VES'): string {
   return currency === 'VES' ? `Bs. ${num}` : `$${num}`;
 }
 
-function methodLabel(method: string): string {
+function methodLabel(method: string, customLabel?: string): string {
+  if (customLabel && customLabel.trim().length > 0) {
+    return customLabel.trim();
+  }
   switch (method) {
     case 'EFECTIVO_USD':
       return 'Efectivo USD';
     case 'EFECTIVO_VES':
       return 'Efectivo VES';
-    case 'DIGITAL':
-      return 'Digital / Banco';
+    case 'BOVEDA':
+      return 'Bóveda';
     default:
       return method;
   }
@@ -141,7 +149,7 @@ function buildMessage(payload: TelegramAlertPayload): string {
       const folioText = payload.folio ? ` · <code>${escapeHtml(payload.folio)}</code>` : '';
       const lines = [
         `${header}${folioText}`,
-        `<b>Monto:</b> ${escapeHtml(fmt(payload.monto, payload.moneda))} (${escapeHtml(methodLabel(payload.metodo))})`,
+        `<b>Monto:</b> ${escapeHtml(fmt(payload.monto, payload.moneda))} (${escapeHtml(methodLabel(payload.metodo, payload.metodo_label))})`,
         `<b>Categoría:</b> ${escapeHtml(payload.categoria)}`,
         `<b>Tercero:</b> ${escapeHtml(payload.tercero)}`,
       ];
@@ -156,7 +164,7 @@ function buildMessage(payload: TelegramAlertPayload): string {
       const refText = payload.referencia ? ` · <code>${escapeHtml(payload.referencia)}</code>` : '';
       const lines = [
         `⇄ <b>CANJE / TRASLADO</b>${refText}`,
-        `${escapeHtml(fmt(payload.monto_origen, payload.moneda_origen))} (${escapeHtml(methodLabel(payload.metodo_origen))}) → ${escapeHtml(fmt(payload.monto_destino, payload.moneda_destino))} (${escapeHtml(methodLabel(payload.metodo_destino))})`,
+        `${escapeHtml(fmt(payload.monto_origen, payload.moneda_origen))} (${escapeHtml(methodLabel(payload.metodo_origen, payload.metodo_origen_label))}) → ${escapeHtml(fmt(payload.monto_destino, payload.moneda_destino))} (${escapeHtml(methodLabel(payload.metodo_destino, payload.metodo_destino_label))})`,
       ];
       if (payload.moneda_origen !== payload.moneda_destino && payload.tasa && payload.tasa > 0) {
         lines.push(`<b>Tasa aplicada:</b> Bs. ${Number(payload.tasa).toFixed(2)} / USD`);
@@ -172,7 +180,7 @@ function buildMessage(payload: TelegramAlertPayload): string {
       const dirLabel = payload.direccion
         ? ` (${payload.direccion === 'ENTRADA' ? 'Entrada' : 'Salida'})`
         : '';
-      const methodText = payload.metodo ? ` · ${escapeHtml(methodLabel(payload.metodo))}` : '';
+      const methodText = payload.metodo ? ` · ${escapeHtml(methodLabel(payload.metodo, payload.metodo_label))}` : '';
       const lines = [
         `⚠️ <b>MOVIMIENTO ANULADO</b>`,
         `<b>Código:</b> <code>${escapeHtml(payload.codigo_movimiento)}</code>${escapeHtml(dirLabel)}`,
@@ -204,7 +212,7 @@ function buildMessage(payload: TelegramAlertPayload): string {
             ? ` · Ajuste <code>${escapeHtml(m.adjustmentFolio)}</code>`
             : '';
           lines.push(
-            `• ${escapeHtml(methodLabel(m.method))}: ${escapeHtml(fmt(m.counted, m.currency))} (Dif: ${s}${escapeHtml(fmt(m.difference, m.currency))})${adj}`
+            `• ${escapeHtml(methodLabel(m.method, m.label))}: ${escapeHtml(fmt(m.counted, m.currency))} (Dif: ${s}${escapeHtml(fmt(m.difference, m.currency))})${adj}`
           );
         }
       }

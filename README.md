@@ -1,6 +1,6 @@
 # KPITAL — Sistema de Tesorería de Caja Única Multimoneda
 
-Aplicativo web de grado productivo para el control en tiempo real de tesorería multimoneda (`USD`, `VES`, `Digital / Banco`), diseñado con foco en **integridad contable inmutable**, **arqueo de caja ciego**, **control de acceso por roles en base de datos (RLS)** y **experiencia de uso minimalista** (modo claro/oscuro y PWA instalable).
+Aplicativo web de grado productivo para el control en tiempo real de tesorería multimoneda (`Efectivo USD`, `Efectivo VES`, `Bóveda USD`), personalizable (white-label) desde el panel de **Configuración**, con foco en **integridad contable inmutable**, **arqueo de caja ciego**, **control de acceso por roles en base de datos (RLS)** y **experiencia de uso minimalista** (modo claro/oscuro y PWA instalable).
 
 > **Problema que resuelve:** Muchas pymes controlan el efectivo en hojas de cálculo donde cualquiera puede borrar filas, deducir el saldo antes de contar la gaveta o mezclar bolívares y dólares sin trazabilidad. **KPITAL** elimina esas vulnerabilidades trasladando la lógica crítica a transacciones ACID en PostgreSQL con auditoría completa.
 
@@ -14,7 +14,7 @@ Aplicativo web de grado productivo para el control en tiempo real de tesorería 
 - **Precisión monetaria estricta:** todos los montos en PostgreSQL usan **`NUMERIC(14, 2)`** (nunca `FLOAT`), y en el cliente los cálculos operan en centavos enteros para evitar errores de punto flotante.
 
 ### 2. Arqueo de caja ciego y operaciones ACID (PostgreSQL RPC)
-- **Conteo ciego real:** mientras el cajero cuenta el dinero (con calculadora rápida de billetes en `USD` y `VES` + saldo digital), la interfaz **no recibe ni muestra** el saldo esperado por el sistema.
+- **Conteo ciego real:** mientras el cajero cuenta el dinero (con calculadora rápida de billetes en `USD` y `VES` + campo directo para `Bóveda`), la interfaz **no recibe ni muestra** el saldo esperado por el sistema.
 - **Transacción ACID `registrar_arqueo(...)`:** al confirmar el cierre, el servidor adquiere un *advisory lock* transaccional, calcula el saldo real por cada método, guarda el acta de arqueo, detecta estados `CUADRADO`, `SOBRANTE`, `FALTANTE` o **`MIXTO`** (evitando ocultar faltantes en efectivo detrás de sobrantes en otra moneda) e inserta automáticamente movimientos `AJUSTE_ARQUEO` cuando hay diferencia.
 - **Canjes / traslados atómicos (`registrar_traslado(...)`):** vincula las dos patas (`SALIDA` + `ENTRADA`) bajo un mismo `transfer_group_id` y las excluye automáticamente de los gráficos y totales de ingresos/egresos en Reportes.
 - **Comprobante imprimible (`@media print`):** acta formal de cierre con comparativo, desglose de billetes y firmas.

@@ -18,6 +18,8 @@ import type {
   MovementFilters,
   MovementType,
   PaymentMethod,
+  SystemConfig,
+  SystemConfigPatch,
   TransferResult,
   TreasurySettings,
   VoidMovementInput,
@@ -34,9 +36,21 @@ const KEYS = {
   categories: 'kpital.sandbox.v1.categories',
   arqueos: 'kpital.sandbox.v1.arqueos',
   rate: 'kpital.sandbox.v1.rate',
+  config: 'kpital.sandbox.v1.config',
   seq: 'kpital.sandbox.v1.seq',
   arqSeq: 'kpital.sandbox.v1.arqSeq',
 } as const;
+
+const DEFAULT_SANDBOX_CONFIG: SystemConfig = {
+  nombreNegocio: 'SANDBOX PRUEBAS',
+  subtituloNegocio: 'Caja Sandbox Aislada',
+  etiquetaUsd: 'Efectivo USD',
+  etiquetaVes: 'Efectivo VES',
+  etiquetaBoveda: 'Bóveda',
+  bovedaEnArqueoOperador: true,
+  operadorPuedeSacarBoveda: true,
+  updatedAt: new Date().toISOString(),
+};
 
 const SANDBOX_RATE = 55.0;
 
@@ -109,14 +123,14 @@ function seedMovements(): CashMovement[] {
       folio: 'SBX-00003',
       type: 'ENTRADA',
       amount: 1200,
-      method: 'DIGITAL',
+      method: 'BOVEDA',
       currency: 'USD',
       exchangeRateAtEntry: SANDBOX_RATE,
-      categoryId: 'cat-ventas',
-      categoryName: 'Ventas (Demo)',
-      thirdParty: 'Banco Demo Zelle',
+      categoryId: 'cat-otros',
+      categoryName: 'Resguardo (Demo)',
+      thirdParty: 'Fondo Operativo Demo',
       reference: 'DEMO-103',
-      note: 'Saldo ficticio digital inicial',
+      note: 'Saldo ficticio inicial en bóveda',
       status: 'ACTIVO',
       origin: 'MANUAL',
       createdAt: h(24),
@@ -161,6 +175,32 @@ function seedMovements(): CashMovement[] {
   ];
 }
 
+function migrateLegacyDigitalMethods(): void {
+  const movs = read<Array<CashMovement & { method: string }>>(KEYS.movements);
+  if (movs && movs.some((m) => m.method === 'DIGITAL')) {
+    write(
+      KEYS.movements,
+      movs.map((m) => (m.method === 'DIGITAL' ? { ...m, method: 'BOVEDA' } : m))
+    );
+  }
+
+  const arqueos = read<Array<ArqueoRecord & { methods: Array<{ method: string }> }>>(KEYS.arqueos);
+  if (
+    arqueos &&
+    arqueos.some((a) => Array.isArray(a.methods) && a.methods.some((item) => item.method === 'DIGITAL'))
+  ) {
+    write(
+      KEYS.arqueos,
+      arqueos.map((a) => ({
+        ...a,
+        methods: (a.methods ?? []).map((item) =>
+          item.method === 'DIGITAL' ? { ...item, method: 'BOVEDA' } : item
+        ),
+      }))
+    );
+  }
+}
+
 function ensureSandbox(): void {
   if (!read<Category[]>(KEYS.categories)) write(KEYS.categories, seedCategories());
   if (!read<CashMovement[]>(KEYS.movements)) {
@@ -173,6 +213,8 @@ function ensureSandbox(): void {
     write(KEYS.arqSeq, 0);
   }
   if (!read<number>(KEYS.rate)) write(KEYS.rate, SANDBOX_RATE);
+  if (!read<SystemConfig>(KEYS.config)) write(KEYS.config, DEFAULT_SANDBOX_CONFIG);
+  migrateLegacyDigitalMethods();
 }
 
 function nextSeq(key: string, prefix: string): string {
@@ -437,6 +479,22 @@ class SandboxCashService implements ICashService {
 
   async getReceiptSignedUrl(): Promise<string> {
     throw new Error('No hay archivos reales en Modo Sandbox.');
+  }
+
+  async getSystemConfig(): Promise<SystemConfig> {
+    ensureSandbox();
+    return read<SystemConfig>(KEYS.config) ?? DEFAULT_SANDBOX_CONFIG;
+  }
+
+  async updateSystemConfig(patch: SystemConfigPatch): Promise<SystemConfig> {
+    const current = await this.getSystemConfig();
+    const updated: SystemConfig = {
+      ...current,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    write(KEYS.config, updated);
+    return updated;
   }
 
   async getAlertSettings(): Promise<AlertSettings> {

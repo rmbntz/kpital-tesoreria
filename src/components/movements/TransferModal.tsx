@@ -1,5 +1,7 @@
 import { ArrowLeftRight, ArrowRight, Loader2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useAuth } from '../../context/AuthContext';
+import { useSystemConfig } from '../../context/SystemConfigContext';
 import type { CreateTransferInput, PaymentMethod } from '../../types/cash';
 import { PAYMENT_METHOD_META, PAYMENT_METHODS_ORDER } from '../../types/cash';
 import { formatByMethod, parseMoneyInput, round2 } from '../../utils/format';
@@ -63,6 +65,14 @@ export function TransferModal({
   }, [fromMethod, toMethod, fromAmountRaw, rateRaw, manualOverride]);
 
   if (!open) return null;
+
+  const { role } = useAuth();
+  const { config, simulatedRole, getMethodLabel } = useSystemConfig();
+  const effectiveRole = simulatedRole ?? role;
+  const canWithdrawBoveda = effectiveRole === 'ADMIN' || config.operadorPuedeSacarBoveda;
+  const availableOriginMethods = canWithdrawBoveda
+    ? PAYMENT_METHODS_ORDER
+    : PAYMENT_METHODS_ORDER.filter((m) => m !== 'BOVEDA');
 
   const fromMeta = PAYMENT_METHOD_META[fromMethod];
   const toMeta = PAYMENT_METHOD_META[toMethod];
@@ -179,9 +189,9 @@ export function TransferModal({
                 }}
                 className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-semibold text-slate-900 focus:border-[#00B19D] focus:outline-none"
               >
-                {PAYMENT_METHODS_ORDER.map((m) => (
+                {availableOriginMethods.map((m) => (
                   <option key={m} value={m}>
-                    {PAYMENT_METHOD_META[m].label}
+                    {getMethodLabel(m)}
                   </option>
                 ))}
               </select>
@@ -210,7 +220,7 @@ export function TransferModal({
               >
                 {PAYMENT_METHODS_ORDER.filter((m) => m !== fromMethod).map((m) => (
                   <option key={m} value={m}>
-                    {PAYMENT_METHOD_META[m].label}
+                    {getMethodLabel(m)}
                   </option>
                 ))}
               </select>

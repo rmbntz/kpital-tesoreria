@@ -21,6 +21,7 @@ import type {
   PaymentMethod,
   ReportDatePreset,
 } from '../../types/cash';
+import { useSystemConfig } from '../../context/SystemConfigContext';
 import { PAYMENT_METHOD_META, PAYMENT_METHODS_ORDER } from '../../types/cash';
 import {
   formatCurrency,
@@ -301,10 +302,15 @@ export function ReportsView({
     setFilters((prev) => ({ ...prev, ...range }));
   };
 
+  const { getMethodLabel } = useSystemConfig();
   const singleMethodMeta = useMemo(() => {
     if (!filters.method || filters.method === 'TODOS') return null;
-    return PAYMENT_METHOD_META[filters.method];
-  }, [filters.method]);
+    return {
+      ...PAYMENT_METHOD_META[filters.method],
+      label: getMethodLabel(filters.method),
+      shortLabel: getMethodLabel(filters.method),
+    };
+  }, [filters.method, getMethodLabel]);
 
   const arqueoStats = useMemo(() => {
     let balanced = 0;
@@ -497,7 +503,7 @@ export function ReportsView({
                   <option value="TODOS">Todos los métodos</option>
                   {PAYMENT_METHODS_ORDER.map((code) => (
                     <option key={code} value={code}>
-                      {PAYMENT_METHOD_META[code].label}
+                      {getMethodLabel(code)}
                     </option>
                   ))}
                 </select>

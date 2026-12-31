@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
   ShieldCheck,
   Wallet,
   X,
@@ -46,6 +47,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Reportes',
     shortLabel: 'Reportes',
     icon: BarChart3,
+  },
+  {
+    id: 'configuracion',
+    label: 'Configuración',
+    shortLabel: 'Config.',
+    icon: Settings,
   },
 ];
 
@@ -87,7 +94,11 @@ export function Sidebar({
   cashRegisterName,
 }: SidebarProps) {
   const { user, role, isTecnico } = useAuth();
-  const visibleItems = isTecnico ? TECNICO_NAV_ITEMS : NAV_ITEMS;
+  const visibleItems = isTecnico
+    ? TECNICO_NAV_ITEMS
+    : role === 'ADMIN'
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => item.id !== 'configuracion');
   const handleSelect = (route: AppRoute) => {
     onNavigate(route);
     onCloseMobile();
@@ -116,8 +127,8 @@ export function Sidebar({
             </div>
             <div className={`min-w-0 ${collapsed ? 'lg:hidden' : ''}`}>
               <div className="flex items-center gap-1.5">
-                <span className="text-sm font-bold tracking-tight text-slate-900">
-                  KPITAL
+                <span className="truncate text-sm font-bold tracking-tight text-slate-900">
+                  {companyName}
                 </span>
                 <span className="rounded bg-[#E6F7F5] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[#008575]">
                   Caja

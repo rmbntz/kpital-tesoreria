@@ -28,7 +28,7 @@ BEGIN
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'payment_method') THEN
-    CREATE TYPE public.payment_method AS ENUM ('EFECTIVO_USD', 'EFECTIVO_VES', 'DIGITAL');
+    CREATE TYPE public.payment_method AS ENUM ('EFECTIVO_USD', 'EFECTIVO_VES', 'BOVEDA');
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'currency_code') THEN
@@ -80,6 +80,22 @@ CREATE TABLE IF NOT EXISTS public.configuracion (
 );
 
 INSERT INTO public.configuracion (id) VALUES (1)
+ON CONFLICT (id) DO NOTHING;
+
+-- Configuración del sistema (White-Label + permisos de Bóveda)
+CREATE TABLE IF NOT EXISTS public.configuracion_sistema (
+  id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  nombre_negocio text NOT NULL DEFAULT 'KPITAL',
+  subtitulo_negocio text NOT NULL DEFAULT 'Tesorería de Caja Única',
+  etiqueta_usd text NOT NULL DEFAULT 'Efectivo USD',
+  etiqueta_ves text NOT NULL DEFAULT 'Efectivo VES',
+  etiqueta_boveda text NOT NULL DEFAULT 'Bóveda',
+  boveda_en_arqueo_operador boolean NOT NULL DEFAULT true,
+  operador_puede_sacar_boveda boolean NOT NULL DEFAULT true,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+INSERT INTO public.configuracion_sistema (id) VALUES (1)
 ON CONFLICT (id) DO NOTHING;
 
 -- Configuración de alertas por Telegram Bot API
@@ -157,7 +173,7 @@ CREATE TABLE IF NOT EXISTS public.movimientos (
   ),
   CONSTRAINT chk_metodo_moneda CHECK (
     (metodo = 'EFECTIVO_VES' AND moneda = 'VES') OR
-    (metodo IN ('EFECTIVO_USD', 'DIGITAL') AND moneda = 'USD')
+    (metodo IN ('EFECTIVO_USD', 'BOVEDA') AND moneda = 'USD')
   ),
   CONSTRAINT chk_anulacion_motivo CHECK (
     estado = 'ACTIVO' OR (motivo_anulacion IS NOT NULL AND char_length(trim(motivo_anulacion)) >= 5)
@@ -516,7 +532,7 @@ BEGIN
   INTO v_active_count, v_voided_count, v_today_count
   FROM public.movimientos;
 
-  FOREACH v_method IN ARRAY ARRAY['EFECTIVO_USD'::public.payment_method, 'EFECTIVO_VES'::public.payment_method, 'DIGITAL'::public.payment_method]
+  FOREACH v_method IN ARRAY ARRAY['EFECTIVO_USD'::public.payment_method, 'EFECTIVO_VES'::public.payment_method, 'BOVEDA'::public.payment_method]
   LOOP
     v_currency := CASE WHEN v_method = 'EFECTIVO_VES' THEN 'VES'::public.currency_code ELSE 'USD'::public.currency_code END;
 
@@ -656,6 +672,11 @@ BEGIN
   IF p_metodo_origen = p_metodo_destino THEN
     RAISE EXCEPTION 'El método de origen y el de destino deben ser diferentes.';
   END IF;
+  IF v_profile.rol = 'OPERADOR' AND p_metodo_origen = 'BOVEDA'
+     AND NOT COALESCE((SELECT operador_puede_sacar_boveda FROM public.configuracion_sistema WHERE id = 1), true) THEN
+    RAISE EXCEPTION 'Permiso denegado: el administrador desactivó las salidas de Bóveda para operadores.'
+      USING ERRCODE = '42501';
+  END IF;
   IF v_monto_origen <= 0 OR v_monto_destino <= 0 OR v_tasa <= 0 THEN
     RAISE EXCEPTION 'Montos y tasa deben ser mayores a 0.';
   END IF;
@@ -762,8 +783,8 @@ BEGIN
     RAISE EXCEPTION 'Permiso denegado: el rol TECNICO no puede registrar arqueos reales.'
       USING ERRCODE = '42501';
   END IF;
-  IF p_metodos IS NULL OR jsonb_typeof(p_metodos) <> 'array' OR jsonb_array_length(p_metodos) <> 3 THEN
-    RAISE EXCEPTION 'Debes enviar el conteo para los 3 métodos (EFECTIVO_USD, EFECTIVO_VES, DIGITAL).';
+  IF p_metodos IS NULL OR jsonb_typeof(p_metodos) <> 'array' THEN
+    RAISE EXCEPTION 'Debes enviar un arreglo JSON con el conteo de métodos.';
   END IF;
 
   PERFORM pg_advisory_xact_lock(77202601);
@@ -776,7 +797,14 @@ BEGIN
 
   v_folio := 'ARQ-' || lpad(nextval('public.arqueo_folio_seq')::text, 5, '0');
 
-  FOR v_method IN SELECT unnest(ARRAY['EFECTIVO_USD'::public.payment_method, 'EFECTIVO_VES'::public.payment_method, 'DIGITAL'::public.payment_method])
+  FOR v_method IN SELECT unnest(
+    CASE
+      WHEN v_profile.rol = 'OPERADOR'
+           AND NOT COALESCE((SELECT boveda_en_arqueo_operador FROM public.configuracion_sistema WHERE id = 1), true)
+      THEN ARRAY['EFECTIVO_USD'::public.payment_method, 'EFECTIVO_VES'::public.payment_method]
+      ELSE ARRAY['EFECTIVO_USD'::public.payment_method, 'EFECTIVO_VES'::public.payment_method, 'BOVEDA'::public.payment_method]
+    END
+  )
   LOOP
     SELECT elem INTO v_item
     FROM jsonb_array_elements(p_metodos) AS elem
@@ -1036,6 +1064,7 @@ $$;
 -- =============================================================================
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.configuracion ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.configuracion_sistema ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.configuracion_alertas ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.categorias ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.movimientos ENABLE ROW LEVEL SECURITY;
@@ -1063,6 +1092,17 @@ CREATE POLICY "configuracion_select_auth"
 DROP POLICY IF EXISTS "configuracion_update_admin" ON public.configuracion;
 CREATE POLICY "configuracion_update_admin"
   ON public.configuracion FOR UPDATE TO authenticated
+  USING (public.es_admin()) WITH CHECK (public.es_admin());
+
+-- CONFIGURACION_SISTEMA
+DROP POLICY IF EXISTS "configuracion_sistema_select_auth" ON public.configuracion_sistema;
+CREATE POLICY "configuracion_sistema_select_auth"
+  ON public.configuracion_sistema FOR SELECT TO authenticated
+  USING (true);
+
+DROP POLICY IF EXISTS "configuracion_sistema_update_admin" ON public.configuracion_sistema;
+CREATE POLICY "configuracion_sistema_update_admin"
+  ON public.configuracion_sistema FOR UPDATE TO authenticated
   USING (public.es_admin()) WITH CHECK (public.es_admin());
 
 -- CONFIGURACION_ALERTAS
@@ -1115,6 +1155,12 @@ CREATE POLICY "movimientos_insert_auth"
     AND usuario_id = auth.uid()
     AND estado = 'ACTIVO'
     AND tipo IN ('ENTRADA', 'SALIDA')
+    AND (
+      public.es_admin()
+      OR metodo <> 'BOVEDA'
+      OR tipo <> 'SALIDA'
+      OR COALESCE((SELECT operador_puede_sacar_boveda FROM public.configuracion_sistema WHERE id = 1), true)
+    )
   );
 
 DROP POLICY IF EXISTS "movimientos_update_admin" ON public.movimientos;
@@ -1157,6 +1203,7 @@ GRANT USAGE ON SCHEMA public TO authenticated;
 
 GRANT SELECT, UPDATE ON public.profiles TO authenticated;
 GRANT SELECT, UPDATE ON public.configuracion TO authenticated;
+GRANT SELECT, UPDATE ON public.configuracion_sistema TO authenticated;
 GRANT SELECT, UPDATE ON public.configuracion_alertas TO authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.categorias TO authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.movimientos TO authenticated;

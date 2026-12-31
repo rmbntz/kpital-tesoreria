@@ -4,7 +4,6 @@ import {
   ArrowRight,
   ArrowUpRight,
   Banknote,
-  Building2,
   Coins,
   EyeOff,
   Lock,
@@ -12,10 +11,12 @@ import {
   Plus,
   TrendingDown,
   TrendingUp,
+  Vault,
   Wallet,
 } from 'lucide-react';
+import { useSystemConfig } from '../../context/SystemConfigContext';
 import type { CashMovement, CashSummary, MovementType, PaymentMethod } from '../../types/cash';
-import { PAYMENT_METHOD_META, PAYMENT_METHODS_ORDER } from '../../types/cash';
+import { PAYMENT_METHODS_ORDER } from '../../types/cash';
 import {
   formatByMethod,
   formatCurrency,
@@ -44,10 +45,11 @@ export function DashboardView({
   onViewAllMovements,
   onSelectMovement,
 }: DashboardViewProps) {
+  const { getMethodLabel } = useSystemConfig();
   const methodIcon = (method: PaymentMethod) => {
     if (method === 'EFECTIVO_USD') return Banknote;
     if (method === 'EFECTIVO_VES') return Coins;
-    return Building2;
+    return Vault;
   };
 
   const methodAccent = (method: PaymentMethod) => {
@@ -157,7 +159,7 @@ export function DashboardView({
         {/* Breakdown by method/currency right inside hero */}
         <div className="mt-7 grid grid-cols-1 gap-3 border-t border-[#E2E8F0] pt-6 sm:grid-cols-3">
           {PAYMENT_METHODS_ORDER.map((method) => {
-            const meta = PAYMENT_METHOD_META[method];
+            const label = getMethodLabel(method);
             const bucket = summary.breakdown[method];
             const Icon = methodIcon(method);
             return (
@@ -174,7 +176,7 @@ export function DashboardView({
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-slate-500">
-                    {meta.label}
+                    {label}
                   </p>
                   {canViewLiveBalance ? (
                     <>
@@ -185,7 +187,7 @@ export function DashboardView({
                       >
                         {formatByMethod(bucket.nativeBalance, method)}
                       </p>
-                      {meta.currency === 'VES' && (
+                      {method === 'EFECTIVO_VES' && (
                         <p className="text-[11px] font-medium text-slate-400 tabular-nums">
                           ≈ {formatCurrency(bucket.balanceInUsd, 'USD')} ref.
                         </p>
@@ -394,7 +396,7 @@ export function DashboardView({
                       {formatByMethod(m.amount, m.method)}
                     </p>
                     <p className="text-[11px] text-slate-400 md:hidden">
-                      {PAYMENT_METHOD_META[m.method].shortLabel}
+                      {getMethodLabel(m.method)}
                     </p>
                   </div>
                 </button>
