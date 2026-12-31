@@ -176,7 +176,7 @@ function seedMovements(): CashMovement[] {
 }
 
 function migrateLegacyDigitalMethods(): void {
-  const movs = read<Array<CashMovement & { method: string }>>(KEYS.movements);
+  const movs = read<Array<Omit<CashMovement, 'method'> & { method: string }>>(KEYS.movements);
   if (movs && movs.some((m) => m.method === 'DIGITAL')) {
     write(
       KEYS.movements,
@@ -184,7 +184,7 @@ function migrateLegacyDigitalMethods(): void {
     );
   }
 
-  const arqueos = read<Array<ArqueoRecord & { methods: Array<{ method: string }> }>>(KEYS.arqueos);
+  const arqueos = read<Array<Omit<ArqueoRecord, 'methods'> & { methods: Array<{ method: string }> }>>(KEYS.arqueos);
   if (
     arqueos &&
     arqueos.some((a) => Array.isArray(a.methods) && a.methods.some((item) => item.method === 'DIGITAL'))
