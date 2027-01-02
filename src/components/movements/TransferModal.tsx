@@ -3,8 +3,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useSystemConfig } from '../../context/SystemConfigContext';
 import type { CreateTransferInput } from '../../types/cash';
-import { formatExchangeRate, formatWithSymbol, round2, round4, suggestCrossRate } from '../../utils/format';
 import { handleFormEnterAsTab } from '../../utils/enterAsTab';
+import {
+  computeDestinationAmount,
+  computeEffectiveRate,
+  formatHumanRate,
+  resolveExchangeRateRule,
+} from '../../utils/exchangeRate';
+import { formatExchangeRate, formatWithSymbol, round2, round4 } from '../../utils/format';
 import { ConfirmOperationModal } from '../ui/ConfirmOperationModal';
 
 interface TransferModalProps {
@@ -37,7 +43,6 @@ export function TransferModal({
   const [fromAmountRaw, setFromAmountRaw] = useState('');
   const [toAmountRaw, setToAmountRaw] = useState('');
   const [rateRaw, setRateRaw] = useState('1');
-  const [manualOverride, setManualOverride] = useState(false);
   const [note, setNote] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -51,7 +56,6 @@ export function TransferModal({
       setToCasillaId(second);
       setFromAmountRaw('');
       setToAmountRaw('');
-      setManualOverride(false);
       setNote('');
       setConfirmOpen(false);
       setError(null);
@@ -67,61 +71,116 @@ export function TransferModal({
   const toCode = toCas?.monedaCodigo ?? 'USD';
   const fromSymbol = fromCur?.simbolo ?? '$';
   const toSymbol = toCur?.simbolo ?? '$';
-  const sameCurrency = fromCode === toCode;
 
   const fromRatePerUsd = fromCode === 'VES' ? exchangeRate : fromCur?.tasaPorUsd ?? 1;
   const toRatePerUsd = toCode === 'VES' ? exchangeRate : toCur?.tasaPorUsd ?? 1;
 
-  // Auto-suggest rate when casillas change
+  // Regla de tasa humana legible:
+  // - Misma moneda: 1:1
+  // - Par con USD: siempre "1 USD = X [otra]"
+  // - Par sin USD: siempre "1 [fuerte] = X [debil]" (tasa >= 1)
+  const rateRule = useMemo(
+    () =>
+      resolveExchangeRateRule({
+        fromCode,
+        fromSymbol,
+        fromRatePerUsd,
+        toCode,
+        toSymbol,
+        toRatePerUsd,
+      }),
+    [fromCode, fromSymbol, fromRatePerUsd, toCode, toSymbol, toRatePerUsd]
+  );
+
+  // Precargar la tasa legible al cambiar origen/destino y recalcular destino si ya había monto
   useEffect(() => {
     if (!open || !fromCas || !toCas) return;
-    if (sameCurrency) {
-      setRateRaw('1');
-    } else {
-      setRateRaw(String(suggestCrossRate(fromRatePerUsd, toRatePerUsd)));
-    }
-    setManualOverride(false);
-  }, [open, fromCasillaId, toCasillaId, sameCurrency, fromRatePerUsd, toRatePerUsd]);
+    const nextRate = rateRule.defaultRate;
+    setRateRaw(String(nextRate));
 
-  // Auto-calculate destination amount
-  useEffect(() => {
-    if (manualOverride) return;
     const fromVal = Number(fromAmountRaw.replace(',', '.'));
-    const rateVal = Number(rateRaw.replace(',', '.'));
-    if (!Number.isFinite(fromVal) || fromVal <= 0 || !Number.isFinite(rateVal) || rateVal <= 0) {
+    if (Number.isFinite(fromVal) && fromVal > 0) {
+      setToAmountRaw(String(computeDestinationAmount(fromVal, nextRate, rateRule.operation)));
+    } else {
       setToAmountRaw('');
-      return;
     }
-    setToAmountRaw(sameCurrency ? String(round2(fromVal)) : String(round2(fromVal * rateVal)));
-  }, [fromAmountRaw, rateRaw, sameCurrency, manualOverride]);
+  }, [open, fromCasillaId, toCasillaId, rateRule.defaultRate, rateRule.operation]);
 
   if (!open) return null;
+
+  const parseNum = (raw: string) => {
+    const n = Number(raw.replace(',', '.'));
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  // Editar monto origen -> recalcula monto destino usando la tasa actual
+  const handleFromAmountChange = (raw: string) => {
+    if (!/^[0-9]*[.,]?[0-9]{0,2}$/.test(raw)) return;
+    setFromAmountRaw(raw);
+    const fromVal = parseNum(raw);
+    const rateVal = rateRule.sameCurrency ? 1 : parseNum(rateRaw);
+    if (fromVal > 0 && rateVal > 0) {
+      setToAmountRaw(String(computeDestinationAmount(fromVal, rateVal, rateRule.operation)));
+    } else {
+      setToAmountRaw('');
+    }
+  };
+
+  // Editar tasa -> recalcula monto destino usando monto origen actual
+  const handleRateChange = (raw: string) => {
+    if (!/^[0-9]*[.,]?[0-9]{0,4}$/.test(raw)) return;
+    setRateRaw(raw);
+    const fromVal = parseNum(fromAmountRaw);
+    const rateVal = parseNum(raw);
+    if (fromVal > 0 && rateVal > 0) {
+      setToAmountRaw(String(computeDestinationAmount(fromVal, rateVal, rateRule.operation)));
+    } else if (fromVal > 0) {
+      setToAmountRaw('');
+    }
+  };
+
+  // Editar monto destino manualmente -> recalcula la tasa efectiva manteniendo "1 [base] = X [quote]"
+  const handleToAmountChange = (raw: string) => {
+    if (!/^[0-9]*[.,]?[0-9]{0,2}$/.test(raw)) return;
+    setToAmountRaw(raw);
+    if (rateRule.sameCurrency) {
+      setFromAmountRaw(raw);
+      return;
+    }
+    const fromVal = parseNum(fromAmountRaw);
+    const toVal = parseNum(raw);
+    if (fromVal > 0 && toVal > 0) {
+      const effective = computeEffectiveRate(fromVal, toVal, rateRule.operation);
+      if (effective > 0) {
+        setRateRaw(String(effective));
+      }
+    }
+  };
 
   const handleSwap = () => {
     if (!toCas) return;
     if (effectiveRole !== 'ADMIN' && !toCas.operadorPuedeSacar) return;
     setFromCasillaId(toCasillaId);
     setToCasillaId(fromCasillaId);
-    setManualOverride(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    const fromAmount = Number(fromAmountRaw.replace(',', '.'));
-    const toAmount = Number(toAmountRaw.replace(',', '.'));
-    const rate = sameCurrency ? 1 : Number(rateRaw.replace(',', '.'));
+    const fromAmount = parseNum(fromAmountRaw);
+    const toAmount = parseNum(toAmountRaw);
+    const rate = rateRule.sameCurrency ? 1 : parseNum(rateRaw);
 
     if (!fromCas || !toCas || fromCas.id === toCas.id) {
       setError('Selecciona dos casillas distintas.');
       return;
     }
-    if (!Number.isFinite(fromAmount) || fromAmount <= 0 || !Number.isFinite(toAmount) || toAmount <= 0) {
+    if (fromAmount <= 0 || toAmount <= 0) {
       setError('Los montos de origen y destino deben ser mayores a 0.');
       return;
     }
-    if (!Number.isFinite(rate) || rate <= 0) {
+    if (rate <= 0) {
       setError('La tasa de cambio debe ser mayor a 0.');
       return;
     }
@@ -131,9 +190,9 @@ export function TransferModal({
 
   const executeSubmit = async () => {
     if (!fromCas || !toCas) return;
-    const fromAmount = Number(fromAmountRaw.replace(',', '.'));
-    const toAmount = Number(toAmountRaw.replace(',', '.'));
-    const rate = sameCurrency ? 1 : Number(rateRaw.replace(',', '.'));
+    const fromAmount = parseNum(fromAmountRaw);
+    const toAmount = parseNum(toAmountRaw);
+    const rate = rateRule.sameCurrency ? 1 : parseNum(rateRaw);
 
     setSubmitting(true);
     try {
@@ -154,6 +213,19 @@ export function TransferModal({
       setSubmitting(false);
     }
   };
+
+  const currentRateNum = rateRule.sameCurrency ? 1 : parseNum(rateRaw);
+  const formattedRateValue = formatExchangeRate(
+    currentRateNum > 0 ? currentRateNum : rateRule.defaultRate,
+    currentRateNum > 0 && Math.abs(currentRateNum - Math.round(currentRateNum * 100) / 100) >= 0.0001
+      ? 4
+      : 2
+  );
+  const explicitRateText = formatHumanRate(
+    currentRateNum > 0 ? currentRateNum : rateRule.defaultRate,
+    rateRule.baseCode,
+    rateRule.quoteCode
+  );
 
   return (
     <div
@@ -198,7 +270,6 @@ export function TransferModal({
                 onChange={(e) => {
                   const next = e.target.value;
                   setFromCasillaId(next);
-                  setManualOverride(false);
                   if (next === toCasillaId) {
                     const fallback = activeCasillas.find((c) => c.id !== next);
                     if (fallback) setToCasillaId(fallback.id);
@@ -229,10 +300,7 @@ export function TransferModal({
               </label>
               <select
                 value={toCasillaId}
-                onChange={(e) => {
-                  setToCasillaId(e.target.value);
-                  setManualOverride(false);
-                }}
+                onChange={(e) => setToCasillaId(e.target.value)}
                 className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-semibold text-slate-900 focus:border-[#00B19D] focus:outline-none"
               >
                 {activeCasillas
@@ -246,23 +314,25 @@ export function TransferModal({
             </div>
           </div>
 
-          {!sameCurrency ? (
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-[#99E0D7] bg-[#E6F7F5]/60 px-4 py-2.5">
-              <span className="text-xs font-semibold text-[#008575]">
-                Tasa (1 {fromCode} en {toCode})
-              </span>
-              <input
-                type="text"
-                inputMode="decimal"
-                value={rateRaw}
-                onChange={(e) => {
-                  if (/^[0-9]*[.,]?[0-9]{0,4}$/.test(e.target.value)) {
-                    setRateRaw(e.target.value);
-                    setManualOverride(false);
-                  }
-                }}
-                className="w-28 rounded-lg border border-[#99E0D7] bg-white px-2.5 py-1 text-right text-sm font-bold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none"
-              />
+          {!rateRule.sameCurrency ? (
+            <div className="space-y-1.5 rounded-xl border border-[#99E0D7] bg-[#E6F7F5]/60 px-4 py-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-semibold text-[#008575]">
+                  Tasa (1 {rateRule.baseCode} = X {rateRule.quoteCode})
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={rateRaw}
+                  onChange={(e) => handleRateChange(e.target.value)}
+                  className="w-28 rounded-lg border border-[#99E0D7] bg-white px-2.5 py-1 text-right text-sm font-bold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none"
+                />
+              </div>
+              <p className="text-[11px] font-medium text-[#006B5E] tabular-nums">
+                {rateRule.operation === 'divide'
+                  ? `Dividiendo entre ${rateRule.quoteSymbol} ${formattedRateValue} por 1 ${rateRule.baseCode}`
+                  : `Multiplicando por ${rateRule.quoteSymbol} ${formattedRateValue} por 1 ${rateRule.baseCode}`}
+              </p>
             </div>
           ) : (
             <div className="rounded-xl bg-[#F8FAFC] px-3.5 py-2 text-center text-[11px] font-medium text-slate-500">
@@ -284,12 +354,7 @@ export function TransferModal({
                   inputMode="decimal"
                   placeholder="0.00"
                   value={fromAmountRaw}
-                  onChange={(e) => {
-                    if (/^[0-9]*[.,]?[0-9]{0,2}$/.test(e.target.value)) {
-                      setFromAmountRaw(e.target.value);
-                      setManualOverride(false);
-                    }
-                  }}
+                  onChange={(e) => handleFromAmountChange(e.target.value)}
                   autoFocus
                   className="w-full rounded-xl border border-[#E2E8F0] bg-white py-2.5 pl-14 pr-3 text-lg font-bold text-[#E11D48] tabular-nums focus:border-[#00B19D] focus:outline-none"
                 />
@@ -309,12 +374,7 @@ export function TransferModal({
                   inputMode="decimal"
                   placeholder="0.00"
                   value={toAmountRaw}
-                  onChange={(e) => {
-                    if (/^[0-9]*[.,]?[0-9]{0,2}$/.test(e.target.value)) {
-                      setToAmountRaw(e.target.value);
-                      setManualOverride(true);
-                    }
-                  }}
+                  onChange={(e) => handleToAmountChange(e.target.value)}
                   className="w-full rounded-xl border border-[#E2E8F0] bg-white py-2.5 pl-14 pr-3 text-lg font-bold text-[#059669] tabular-nums focus:border-[#00B19D] focus:outline-none"
                 />
               </div>
@@ -375,7 +435,7 @@ export function TransferModal({
               {fromCas?.nombre}
             </p>
             <p className="mt-0.5 text-sm font-extrabold text-[#E11D48] tabular-nums">
-              -{formatWithSymbol(Number(fromAmountRaw.replace(',', '.')) || 0, fromSymbol)}
+              -{formatWithSymbol(parseNum(fromAmountRaw), fromSymbol)}
             </p>
           </div>
           <ArrowLeftRight className="h-4 w-4 text-sky-600" />
@@ -385,17 +445,15 @@ export function TransferModal({
               {toCas?.nombre}
             </p>
             <p className="mt-0.5 text-sm font-extrabold text-[#059669] tabular-nums">
-              +{formatWithSymbol(Number(toAmountRaw.replace(',', '.')) || 0, toSymbol)}
+              +{formatWithSymbol(parseNum(toAmountRaw), toSymbol)}
             </p>
           </div>
         </div>
 
-        <div className="flex justify-between border-t border-[#E2E8F0] pt-2">
+        <div className="flex justify-between gap-2 border-t border-[#E2E8F0] pt-2">
           <span className="text-slate-500">Tasa aplicada</span>
-          <strong className="text-slate-900 tabular-nums">
-            {sameCurrency
-              ? '1:1 (Misma moneda)'
-              : `${formatExchangeRate(Number(rateRaw.replace(',', '.')) || 1, 4)} ${toCode}/${fromCode}`}
+          <strong className="text-right text-slate-900 tabular-nums">
+            {explicitRateText}
           </strong>
         </div>
 

@@ -35,6 +35,7 @@ import type {
   UpsertCurrencyInput,
   VoidMovementInput,
 } from '../types/cash';
+import { resolveExchangeRateRule } from '../utils/exchangeRate';
 import {
   addMoney,
   round2,
@@ -1088,6 +1089,21 @@ class SupabaseCashService implements ICashService {
       inflow: inLoaded ?? mapMovement(raw.entrada),
     };
 
+    // Determinar par base/cotizado legible para la alerta de Telegram
+    const currencies = await this.getCurrencies().catch(() => []);
+    const fromRate =
+      currencies.find((c) => c.codigo === result.outflow.currencyCode)?.tasaPorUsd ?? 1;
+    const toRate =
+      currencies.find((c) => c.codigo === result.inflow.currencyCode)?.tasaPorUsd ?? 1;
+    const rateRule = resolveExchangeRateRule({
+      fromCode: result.outflow.currencyCode,
+      fromSymbol: result.outflow.currencySymbol,
+      fromRatePerUsd: fromRate,
+      toCode: result.inflow.currencyCode,
+      toSymbol: result.inflow.currencySymbol,
+      toRatePerUsd: toRate,
+    });
+
     // CERO REDUNDANCIA: 1 sola alerta TRASLADO
     void this.dispatchTelegramAlert('TRASLADO', {
       referencia: result.reference,
@@ -1100,6 +1116,8 @@ class SupabaseCashService implements ICashService {
       simbolo_destino: result.inflow.currencySymbol,
       casilla_destino_nombre: result.inflow.casillaNombre,
       tasa: round4(input.exchangeRate),
+      tasa_base_codigo: rateRule.baseCode,
+      tasa_quote_codigo: rateRule.quoteCode,
       nota: input.note?.trim() || '',
       responsable: result.outflow.createdBy,
     });

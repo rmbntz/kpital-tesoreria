@@ -56,6 +56,8 @@ interface TrasladoPayload {
   simbolo_destino?: string;
   casilla_destino_nombre: string;
   tasa?: number;
+  tasa_base_codigo?: string;
+  tasa_quote_codigo?: string;
   nota?: string;
   responsable: string;
 }
@@ -161,8 +163,21 @@ function buildMessage(payload: TelegramAlertPayload): string {
         `${escapeHtml(fmt(payload.monto_origen, payload.moneda_origen, payload.simbolo_origen))} (${escapeHtml(payload.casilla_origen_nombre)}) → ${escapeHtml(fmt(payload.monto_destino, payload.moneda_destino, payload.simbolo_destino))} (${escapeHtml(payload.casilla_destino_nombre)})`,
       ];
       if (payload.moneda_origen !== payload.moneda_destino && payload.tasa && payload.tasa > 0) {
+        const baseCode = payload.tasa_base_codigo || (
+          payload.moneda_origen === 'USD' || payload.moneda_destino === 'USD'
+            ? 'USD'
+            : payload.moneda_origen
+        );
+        const quoteCode = payload.tasa_quote_codigo || (
+          baseCode === payload.moneda_origen ? payload.moneda_destino : payload.moneda_origen
+        );
+        const formatted = Number(payload.tasa).toFixed(
+          Math.abs(Number(payload.tasa) - Math.round(Number(payload.tasa) * 100) / 100) >= 0.0001
+            ? 4
+            : 2
+        ).replace('.', ',');
         lines.push(
-          `<b>Tasa aplicada:</b> ${Number(payload.tasa).toFixed(4)} (${escapeHtml(payload.moneda_destino)}/${escapeHtml(payload.moneda_origen)})`
+          `<b>Tasa:</b> 1 ${escapeHtml(baseCode)} = ${escapeHtml(formatted)} ${escapeHtml(quoteCode)}`
         );
       }
       if (payload.nota && payload.nota.trim().length > 0) {

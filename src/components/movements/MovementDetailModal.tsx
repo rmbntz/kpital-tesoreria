@@ -72,14 +72,23 @@ export function MovementDetailModal({
               {isIn ? '+' : '-'}
               {formatWithSymbol(movement.amount, movement.currencySymbol)}
             </p>
-            {movement.currencyCode.toUpperCase() !== 'USD' && (
+            {movement.origin === 'TRASLADO' && movement.exchangeRateAtEntry > 0 && (
+              <p className="mt-1 text-xs font-medium text-slate-500 tabular-nums">
+                {movement.exchangeRateAtEntry === 1
+                  ? `Tasa: 1:1 (${movement.currencyCode})`
+                  : movement.currencyCode.toUpperCase() !== 'USD'
+                  ? `Tasa: 1 USD = ${formatExchangeRate(movement.exchangeRateAtEntry, 4)} ${movement.currencyCode}`
+                  : `Tasa registrada: ${formatExchangeRate(movement.exchangeRateAtEntry, 4)}`}
+              </p>
+            )}
+            {movement.origin !== 'TRASLADO' && movement.currencyCode.toUpperCase() !== 'USD' && (
               <p className="mt-1 text-xs text-slate-500 tabular-nums">
                 Equivalente al registro:{' '}
                 {formatCurrency(
                   toUsdByRate(movement.amount, movement.currencyCode, movement.exchangeRateAtEntry),
                   'USD'
                 )}{' '}
-                (tasa {formatExchangeRate(movement.exchangeRateAtEntry, 4)})
+                (1 USD = {formatExchangeRate(movement.exchangeRateAtEntry, 4)} {movement.currencyCode})
               </p>
             )}
           </div>
