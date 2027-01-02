@@ -18,11 +18,9 @@ import type {
   CashFlowFilters,
   CashFlowReport,
   Category,
-  PaymentMethod,
   ReportDatePreset,
 } from '../../types/cash';
 import { useSystemConfig } from '../../context/SystemConfigContext';
-import { PAYMENT_METHOD_META, PAYMENT_METHODS_ORDER } from '../../types/cash';
 import {
   formatCurrency,
   formatDateTime,
@@ -271,7 +269,7 @@ export function ReportsView({
   const [filters, setFilters] = useState<CashFlowFilters>(() => ({
     ...getPresetRange('MES'),
     categoryId: 'TODAS',
-    method: 'TODOS',
+    casillaId: 'TODAS',
   }));
   const [report, setReport] = useState<CashFlowReport | null>(null);
   const [loadingReport, setLoadingReport] = useState(true);
@@ -302,15 +300,11 @@ export function ReportsView({
     setFilters((prev) => ({ ...prev, ...range }));
   };
 
-  const { getMethodLabel } = useSystemConfig();
-  const singleMethodMeta = useMemo(() => {
-    if (!filters.method || filters.method === 'TODOS') return null;
-    return {
-      ...PAYMENT_METHOD_META[filters.method],
-      label: getMethodLabel(filters.method),
-      shortLabel: getMethodLabel(filters.method),
-    };
-  }, [filters.method, getMethodLabel]);
+  const { casillas } = useSystemConfig();
+  const singleCasillaMeta = useMemo(() => {
+    if (!filters.casillaId || filters.casillaId === 'TODAS') return null;
+    return casillas.find((c) => c.id === filters.casillaId) ?? null;
+  }, [filters.casillaId, casillas]);
 
   const arqueoStats = useMemo(() => {
     let balanced = 0;
@@ -488,22 +482,22 @@ export function ReportsView({
 
               <div>
                 <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                  Método / Moneda
+                  Casilla / Moneda
                 </label>
                 <select
-                  value={filters.method ?? 'TODOS'}
+                  value={filters.casillaId ?? 'TODAS'}
                   onChange={(e) =>
                     setFilters((prev) => ({
                       ...prev,
-                      method: e.target.value as PaymentMethod | 'TODOS',
+                      casillaId: e.target.value,
                     }))
                   }
                   className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#00B19D] focus:outline-none"
                 >
-                  <option value="TODOS">Todos los métodos</option>
-                  {PAYMENT_METHODS_ORDER.map((code) => (
-                    <option key={code} value={code}>
-                      {getMethodLabel(code)}
+                  <option value="TODAS">Todas las casillas</option>
+                  {casillas.map((cas) => (
+                    <option key={cas.id} value={cas.id}>
+                      {cas.nombre} ({cas.monedaCodigo})
                     </option>
                   ))}
                 </select>
@@ -529,10 +523,17 @@ export function ReportsView({
                     <p className="mt-1.5 text-2xl font-extrabold text-[#059669] tabular-nums">
                       +{formatCurrency(report.totalInflowsUsd, 'USD')}
                     </p>
-                    {singleMethodMeta?.currency === 'VES' &&
+                    {singleCasillaMeta &&
+                      singleCasillaMeta.monedaCodigo !== 'USD' &&
+                      report.filteredCurrencySymbol &&
                       report.totalInflowsNative !== undefined && (
                         <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                          {formatCurrency(report.totalInflowsNative, 'VES', true)}
+                          {formatCurrency(
+                            report.totalInflowsNative,
+                            singleCasillaMeta.monedaCodigo,
+                            true,
+                            report.filteredCurrencySymbol
+                          )}
                         </p>
                       )}
                   </div>
@@ -549,10 +550,17 @@ export function ReportsView({
                     <p className="mt-1.5 text-2xl font-extrabold text-[#E11D48] tabular-nums">
                       -{formatCurrency(report.totalOutflowsUsd, 'USD')}
                     </p>
-                    {singleMethodMeta?.currency === 'VES' &&
+                    {singleCasillaMeta &&
+                      singleCasillaMeta.monedaCodigo !== 'USD' &&
+                      report.filteredCurrencySymbol &&
                       report.totalOutflowsNative !== undefined && (
                         <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                          {formatCurrency(-report.totalOutflowsNative, 'VES')}
+                          {formatCurrency(
+                            -report.totalOutflowsNative,
+                            singleCasillaMeta.monedaCodigo,
+                            false,
+                            report.filteredCurrencySymbol
+                          )}
                         </p>
                       )}
                   </div>
@@ -573,10 +581,17 @@ export function ReportsView({
                     >
                       {formatCurrency(report.netUsd, 'USD', true)}
                     </p>
-                    {singleMethodMeta?.currency === 'VES' &&
+                    {singleCasillaMeta &&
+                      singleCasillaMeta.monedaCodigo !== 'USD' &&
+                      report.filteredCurrencySymbol &&
                       report.netNative !== undefined && (
                         <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                          {formatCurrency(report.netNative, 'VES', true)}
+                          {formatCurrency(
+                            report.netNative,
+                            singleCasillaMeta.monedaCodigo,
+                            true,
+                            report.filteredCurrencySymbol
+                          )}
                         </p>
                       )}
                   </div>

@@ -42,12 +42,12 @@ import type {
   TreasurySettings,
 } from './types/cash';
 import { fetchOfficialBcvRate } from './utils/bcvRate';
-import { formatByMethod, formatExchangeRate } from './utils/format';
+import { formatExchangeRate, formatWithSymbol } from './utils/format';
 
 const DEFAULT_FILTERS: MovementFilters = {
   search: '',
   type: 'TODOS',
-  method: 'TODOS',
+  casillaId: 'TODAS',
   categoryId: 'TODAS',
   status: 'TODOS',
   dateFrom: '',
@@ -64,7 +64,7 @@ export function App() {
     loading: authLoading,
     signOut,
   } = useAuth();
-  const { config: systemConfig } = useSystemConfig();
+  const { config: systemConfig, refreshConfig } = useSystemConfig();
   const [activeRoute, setActiveRoute] = useState<AppRoute>('inicio');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -224,6 +224,22 @@ export function App() {
         { event: '*', schema: 'public', table: 'arqueos' },
         scheduleRefresh
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'casillas' },
+        () => {
+          void refreshConfig();
+          scheduleRefresh();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'monedas_tasas' },
+        () => {
+          void refreshConfig();
+          scheduleRefresh();
+        }
+      )
       .subscribe();
 
     return () => {
@@ -263,7 +279,7 @@ export function App() {
       await refreshAll(filters);
       pushToast(
         created.type === 'ENTRADA' ? 'Entrada registrada' : 'Salida registrada',
-        `${created.folio} · ${formatByMethod(created.amount, created.method)} (${created.thirdParty})`,
+        `${created.folio} · ${formatWithSymbol(created.amount, created.currencySymbol)} (${created.thirdParty})`,
         'success'
       );
     } catch (err) {
@@ -279,9 +295,9 @@ export function App() {
       await refreshAll(filters);
       pushToast(
         `Canje / Traslado ${result.reference}`,
-        `-${formatByMethod(result.outflow.amount, result.outflow.method)} → +${formatByMethod(
+        `-${formatWithSymbol(result.outflow.amount, result.outflow.currencySymbol)} → +${formatWithSymbol(
           result.inflow.amount,
-          result.inflow.method
+          result.inflow.currencySymbol
         )}`,
         'success'
       );
@@ -624,8 +640,10 @@ export function App() {
                 <ConfiguracionView
                   alertSettings={alertSettings}
                   categoriesCount={categories.length}
+                  onSyncBcvRate={handleSyncBcvRate}
                   onOpenCategoryManager={() => setCategoryManagerOpen(true)}
                   onOpenTelegramModal={() => setTelegramModalOpen(true)}
+                  onAfterCatalogChange={() => refreshAll(filters)}
                   onNotify={pushToast}
                 />
               )}

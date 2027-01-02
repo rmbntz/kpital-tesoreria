@@ -1,16 +1,8 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
-import type { CashFlowReport, CashMovement, PaymentMethod } from '../types/cash';
-import { PAYMENT_METHOD_META } from '../types/cash';
-import { formatByMethod, formatCurrency, formatDateTime, round2 } from './format';
-
-function resolveMethodLabel(
-  method: PaymentMethod,
-  labels?: Partial<Record<PaymentMethod, string>>
-): string {
-  return labels?.[method] || PAYMENT_METHOD_META[method].label;
-}
+import type { CashFlowReport, CashMovement } from '../types/cash';
+import { formatCurrency, formatDateTime, formatWithSymbol, round2 } from './format';
 
 function dateStamp(): string {
   const now = new Date();
@@ -22,16 +14,20 @@ function dateStamp(): string {
 
 export function exportMovementsToExcel(
   movements: CashMovement[],
-  fileLabel = 'movimientos',
-  methodLabels?: Partial<Record<PaymentMethod, string>>
+  fileLabel = 'movimientos'
 ): void {
   const rows = movements.map((m) => ({
     Folio: m.folio,
     Fecha: formatDateTime(m.createdAt),
-    Origen: m.origin === 'TRASLADO' ? 'TRASLADO' : m.origin === 'AJUSTE_ARQUEO' ? 'AJUSTE_ARQUEO' : 'MANUAL',
+    Origen:
+      m.origin === 'TRASLADO'
+        ? 'TRASLADO'
+        : m.origin === 'AJUSTE_ARQUEO'
+        ? 'AJUSTE_ARQUEO'
+        : 'MANUAL',
     Dirección: m.type,
-    Método: resolveMethodLabel(m.method, methodLabels),
-    Moneda: m.currency,
+    Casilla: m.casillaNombre,
+    Moneda: m.currencyCode,
     Monto: round2(m.type === 'ENTRADA' ? m.amount : -m.amount),
     Categoría: m.categoryName,
     Tercero: m.thirdParty,
@@ -50,8 +46,7 @@ export function exportMovementsToExcel(
 
 export function exportMovementsToPdf(
   movements: CashMovement[],
-  companyName: string,
-  methodLabels?: Partial<Record<PaymentMethod, string>>
+  companyName: string
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
 
@@ -72,16 +67,20 @@ export function exportMovementsToPdf(
     styles: { fontSize: 7.5, cellPadding: 2 },
     headStyles: { fillColor: [0, 177, 157], textColor: 255, fontStyle: 'bold' },
     alternateRowStyles: { fillColor: [248, 250, 252] },
-    head: [['Folio', 'Fecha', 'Tipo', 'Método', 'Categoría', 'Tercero', 'Referencia', 'Monto', 'Estado']],
+    head: [['Folio', 'Fecha', 'Tipo', 'Casilla', 'Categoría', 'Tercero', 'Referencia', 'Monto', 'Estado']],
     body: movements.map((m) => [
       m.folio,
       formatDateTime(m.createdAt),
-      m.origin === 'TRASLADO' ? `TRASLADO (${m.type === 'ENTRADA' ? '+' : '-'})` : m.origin === 'AJUSTE_ARQUEO' ? 'AJUSTE' : m.type,
-      resolveMethodLabel(m.method, methodLabels),
+      m.origin === 'TRASLADO'
+        ? `TRASLADO (${m.type === 'ENTRADA' ? '+' : '-'})`
+        : m.origin === 'AJUSTE_ARQUEO'
+        ? 'AJUSTE'
+        : m.type,
+      m.casillaNombre,
       m.categoryName,
       m.thirdParty,
       m.reference ?? '—',
-      `${m.type === 'ENTRADA' ? '+' : '-'}${formatByMethod(m.amount, m.method)}`,
+      `${m.type === 'ENTRADA' ? '+' : '-'}${formatWithSymbol(m.amount, m.currencySymbol)}`,
       m.status,
     ]),
   });
@@ -104,13 +103,13 @@ export function exportCashFlowToExcel(report: CashFlowReport): void {
     Movimientos: c.count,
     'Entradas (USD eq.)': round2(c.inflowsUsd),
     'Salidas (USD eq.)': round2(c.outflowsUsd),
-    'Neto (USD eq.)': round2(c.netUsd),
+    'Flujo Neto (USD eq.)': round2(c.netUsd),
   }));
 
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dayRows), 'Flujo por Día');
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(catRows), 'Por Categoría');
-  XLSX.writeFile(wb, `kpital-flujo-caja-${report.dateFrom}_a_${report.dateTo}.xlsx`);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(dayRows), 'Flujo Diario');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(catRows), 'Por Categoría');
+  XLSX.writeFile(workbook, `kpital-reporte-${report.dateFrom}-a-${report.dateTo}.xlsx`);
 }
 
 export function exportCashFlowToPdf(
@@ -119,85 +118,71 @@ export function exportCashFlowToPdf(
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
-  doc.setFontSize(15);
+  doc.setFontSize(14);
   doc.setTextColor(15, 23, 42);
-  doc.text('Reporte Contable de Flujo de Caja', 14, 16);
+  doc.text(`${companyName} · Reporte de Flujo de Caja`, 14, 16);
 
   doc.setFontSize(9);
   doc.setTextColor(100, 116, 139);
+  const scope = report.filteredCasillaNombre ? `  ·  Casilla: ${report.filteredCasillaNombre}` : '';
   doc.text(
-    `${companyName}  ·  Período: ${report.dateFrom} al ${report.dateTo}  ·  Tasa ref.: Bs. ${report.exchangeRateVesPerUsd.toFixed(2)}`,
+    `Período: ${report.dateFrom} al ${report.dateTo}${scope}  ·  Excluye traslados internos`,
     14,
     22
   );
 
-  // KPI summary boxes
-  doc.setDrawColor(226, 232, 240);
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(14, 27, 58, 17, 2, 2, 'FD');
-  doc.roundedRect(76, 27, 58, 17, 2, 2, 'FD');
-  doc.roundedRect(138, 27, 58, 17, 2, 2, 'FD');
-
-  doc.setFontSize(7.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text('TOTAL ENTRADAS (USD eq.)', 18, 33);
-  doc.text('TOTAL SALIDAS (USD eq.)', 80, 33);
-  doc.text('FLUJO NETO (USD eq.)', 142, 33);
-
-  doc.setFontSize(11);
-  doc.setTextColor(5, 150, 105);
-  doc.text(`+${formatCurrency(report.totalInflowsUsd, 'USD')}`, 18, 40);
-  doc.setTextColor(225, 29, 72);
-  doc.text(`-${formatCurrency(report.totalOutflowsUsd, 'USD')}`, 80, 40);
-  doc.setTextColor(15, 23, 42);
-  doc.text(formatCurrency(report.netUsd, 'USD', true), 142, 40);
-
-  doc.setFontSize(9.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text('Flujo Diario (excluye canjes / traslados internos)', 14, 52);
-
   autoTable(doc, {
-    startY: 55,
-    styles: { fontSize: 8, cellPadding: 2.2 },
-    headStyles: { fillColor: [0, 177, 157], textColor: 255, fontStyle: 'bold' },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    head: [['Fecha', 'Movs.', 'Entradas (USD)', 'Salidas (USD)', 'Neto (USD)']],
-    body: report.days.map((d) => [
-      `${d.label} (${d.dateKey})`,
-      String(d.count),
-      `+${formatCurrency(d.inflowsUsd, 'USD')}`,
-      `-${formatCurrency(d.outflowsUsd, 'USD')}`,
-      formatCurrency(d.netUsd, 'USD', true),
-    ]),
-    foot: [[
-      'Total Período',
-      String(report.totalMovements),
-      `+${formatCurrency(report.totalInflowsUsd, 'USD')}`,
-      `-${formatCurrency(report.totalOutflowsUsd, 'USD')}`,
+    startY: 28,
+    head: [['Entradas (USD eq.)', 'Salidas (USD eq.)', 'Flujo Neto (USD eq.)', 'Movimientos']],
+    body: [[
+      formatCurrency(report.totalInflowsUsd, 'USD'),
+      formatCurrency(report.totalOutflowsUsd, 'USD'),
       formatCurrency(report.netUsd, 'USD', true),
+      String(report.totalMovements),
     ]],
-    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+    headStyles: { fillColor: [0, 177, 157], textColor: 255 },
+    styles: { fontSize: 9, halign: 'center' },
   });
 
-  const lastY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 120;
-  doc.setFontSize(9.5);
+  const afterSummaryY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 48;
+
+  doc.setFontSize(10);
   doc.setTextColor(15, 23, 42);
-  doc.text('Resumen por Categoría', 14, lastY + 10);
+  doc.text('Resumen por Categoría', 14, afterSummaryY + 8);
 
   autoTable(doc, {
-    startY: lastY + 13,
-    styles: { fontSize: 8, cellPadding: 2.2 },
-    headStyles: { fillColor: [51, 65, 85], textColor: 255, fontStyle: 'bold' },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    head: [['Categoría', 'Movs.', 'Entradas (USD)', 'Salidas (USD)', 'Neto (USD)']],
+    startY: afterSummaryY + 12,
+    head: [['Categoría', 'Movs.', 'Entradas', 'Salidas', 'Neto']],
     body: report.byCategory.map((c) => [
       c.categoryName,
       String(c.count),
-      `+${formatCurrency(c.inflowsUsd, 'USD')}`,
-      `-${formatCurrency(c.outflowsUsd, 'USD')}`,
+      formatCurrency(c.inflowsUsd, 'USD'),
+      formatCurrency(c.outflowsUsd, 'USD'),
       formatCurrency(c.netUsd, 'USD', true),
     ]),
+    styles: { fontSize: 8.5 },
+    headStyles: { fillColor: [30, 41, 59], textColor: 255 },
   });
 
-  doc.save(`kpital-reporte-flujo-${report.dateFrom}_a_${report.dateTo}.pdf`);
+  const afterCatY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 90;
+
+  doc.setFontSize(10);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Detalle Diario (Entradas vs Salidas)', 14, afterCatY + 8);
+
+  autoTable(doc, {
+    startY: afterCatY + 12,
+    head: [['Fecha', 'Movs.', 'Entradas', 'Salidas', 'Neto']],
+    body: report.days.map((d) => [
+      d.label,
+      String(d.count),
+      formatCurrency(d.inflowsUsd, 'USD'),
+      formatCurrency(d.outflowsUsd, 'USD'),
+      formatCurrency(d.netUsd, 'USD', true),
+    ]),
+    styles: { fontSize: 8 },
+    headStyles: { fillColor: [0, 177, 157], textColor: 255 },
+  });
+
+  doc.save(`kpital-reporte-${report.dateFrom}-a-${report.dateTo}.pdf`);
 }

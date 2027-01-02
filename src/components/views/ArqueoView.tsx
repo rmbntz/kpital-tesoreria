@@ -1,10 +1,8 @@
 import {
   AlertTriangle,
   ArrowRight,
-  Banknote,
   Calculator,
   CheckCircle2,
-  Coins,
   EyeOff,
   Lock,
   Printer,
@@ -12,35 +10,31 @@ import {
   Scale,
   ShieldCheck,
   User,
-  Vault,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSystemConfig } from '../../context/SystemConfigContext';
 import type {
-  ArqueoMethodInput,
+  ArqueoItemInput,
   ArqueoRecord,
+  Casilla,
   CreateArqueoInput,
   DenominationLine,
-  PaymentMethod,
 } from '../../types/cash';
-import {
-  USD_DENOMINATIONS,
-  VES_DENOMINATIONS,
-} from '../../types/cash';
+import { getDenominationsForCurrency } from '../../types/cash';
+import { getCasillaColorStyle, getCasillaIcon } from '../../utils/casillaStyle';
 import {
   addMoney,
-  formatByMethod,
   formatCurrency,
   formatExchangeRate,
+  formatWithSymbol,
   mulMoney,
   parseMoneyInput,
   round2,
-  toUsdEquivalent,
+  toUsdByRate,
 } from '../../utils/format';
 import { ArqueoStatusBadge } from '../ui/Badge';
 
 interface ArqueoViewProps {
-  /** Solo la tasa de referencia — NUNCA se pasa el saldo esperado del sistema (Arqueo Ciego). */
   exchangeRate: number;
   activeUserName: string;
   canEditResponsible: boolean;
@@ -50,29 +44,58 @@ interface ArqueoViewProps {
   onGoToReports: () => void;
 }
 
-type CountsMap = Record<number, string>;
+type CountsMap = Record<string, string>;
 
-function buildEmptyCounts(denoms: readonly number[]): CountsMap {
-  const map: CountsMap = {};
-  for (const d of denoms) map[d] = '';
-  return map;
+interface CasillaDraft {
+  counts: CountsMap;
+  loose: string;
+  directAmount: string;
+  reference: string;
 }
 
-function computeCashLines(
-  denoms: readonly number[],
-  counts: CountsMap,
-  looseRaw: string
-): { lines: DenominationLine[]; billsTotal: number; loose: number; total: number } {
+function emptyDraft(cas: Casilla): CasillaDraft {
+  const denoms = getDenominationsForCurrency(cas.monedaCodigo);
+  const counts: CountsMap = {};
+  for (const d of denoms) counts[String(d)] = '';
+  return { counts, loose: '', directAmount: '', reference: '' };
+}
+
+function computeDraftTotal(cas: Casilla, draft: CasillaDraft): {
+  total: number;
+  billsTotal: number;
+  loose: number;
+  lines: DenominationLine[];
+} {
+  if (!cas.usaCalculadoraBilletes) {
+    return {
+      total: parseMoneyInput(draft.directAmount),
+      billsTotal: 0,
+      loose: 0,
+      lines: [],
+    };
+  }
+
+  const denoms = getDenominationsForCurrency(cas.monedaCodigo);
+  const lines: DenominationLine[] = [];
   let billsTotal = 0;
-  const lines: DenominationLine[] = denoms.map((denom) => {
-    const qty = Math.max(0, Math.floor(Number(counts[denom]) || 0));
+
+  for (const denom of denoms) {
+    const raw = draft.counts[String(denom)] ?? '';
+    const qty = Math.max(0, Math.floor(Number(raw) || 0));
     const subtotal = mulMoney(qty, denom);
     billsTotal = addMoney(billsTotal, subtotal);
-    return { denomination: denom, count: qty, subtotal };
-  });
-  const loose = parseMoneyInput(looseRaw);
-  const total = addMoney(billsTotal, loose);
-  return { lines, billsTotal, loose, total };
+    if (qty > 0) {
+      lines.push({ denomination: denom, count: qty, subtotal });
+    }
+  }
+
+  const loose = parseMoneyInput(draft.loose);
+  return {
+    total: addMoney(billsTotal, loose),
+    billsTotal,
+    loose,
+    lines,
+  };
 }
 
 export function ArqueoView({
@@ -84,74 +107,66 @@ export function ArqueoView({
   onOpenReceipt,
   onGoToReports,
 }: ArqueoViewProps) {
-  const { config, getMethodLabel } = useSystemConfig();
-  const includeBovedaInArqueo = canEditResponsible || config.bovedaEnArqueoOperador;
+  const { activeCasillas, getCurrencyByCode } = useSystemConfig();
 
-  // Blind count state
-  const [usdCounts, setUsdCounts] = useState<CountsMap>(() => buildEmptyCounts(USD_DENOMINATIONS));
-  const [usdLoose, setUsdLoose] = useState('');
-  const [vesCounts, setVesCounts] = useState<CountsMap>(() => buildEmptyCounts(VES_DENOMINATIONS));
-  const [vesLoose, setVesLoose] = useState('');
-  const [bovedaAmountRaw, setBovedaAmountRaw] = useState('');
-  const [bovedaRef, setBovedaRef] = useState('');
+  const arqueableCasillas = useMemo(
+    () => activeCasillas.filter((c) => c.incluirEnArqueo),
+    [activeCasillas]
+  );
 
+  const [drafts, setDrafts] = useState<Record<string, CasillaDraft>>({});
   const [responsible, setResponsible] = useState(activeUserName);
   const [note, setNote] = useState('');
+  const [confirmStep, setConfirmStep] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [closedRecord, setClosedRecord] = useState<ArqueoRecord | null>(null);
 
   useEffect(() => {
     setResponsible(activeUserName);
   }, [activeUserName]);
-  const [confirmStep, setConfirmStep] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  // Result revealed ONLY after closing the arqueo
-  const [closedRecord, setClosedRecord] = useState<ArqueoRecord | null>(null);
+  useEffect(() => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const cas of arqueableCasillas) {
+        if (!next[cas.id]) next[cas.id] = emptyDraft(cas);
+      }
+      return next;
+    });
+  }, [arqueableCasillas]);
 
-  const usdCalc = useMemo(
-    () => computeCashLines(USD_DENOMINATIONS, usdCounts, usdLoose),
-    [usdCounts, usdLoose]
-  );
-
-  const vesCalc = useMemo(
-    () => computeCashLines(VES_DENOMINATIONS, vesCounts, vesLoose),
-    [vesCounts, vesLoose]
-  );
-
-  const bovedaTotal = useMemo(
-    () => (includeBovedaInArqueo ? parseMoneyInput(bovedaAmountRaw) : 0),
-    [bovedaAmountRaw, includeBovedaInArqueo]
-  );
-
-  const blindTotalUsd = useMemo(() => {
-    const vesAsUsd = toUsdEquivalent(vesCalc.total, 'VES', exchangeRate);
-    return addMoney(addMoney(usdCalc.total, vesAsUsd), bovedaTotal);
-  }, [usdCalc.total, vesCalc.total, bovedaTotal, exchangeRate]);
-
-  const handleCountChange = (
-    setter: React.Dispatch<React.SetStateAction<CountsMap>>,
-    denom: number,
-    raw: string
-  ) => {
-    if (!/^[0-9]*$/.test(raw)) return;
-    setter((prev) => ({ ...prev, [denom]: raw }));
+  const updateDraft = (casId: string, updater: (prev: CasillaDraft) => CasillaDraft) => {
+    const cas = arqueableCasillas.find((c) => c.id === casId);
+    if (!cas) return;
+    setDrafts((prev) => ({
+      ...prev,
+      [casId]: updater(prev[casId] ?? emptyDraft(cas)),
+    }));
   };
 
-  const handleDecimalChange = (
-    setter: React.Dispatch<React.SetStateAction<string>>,
-    raw: string
-  ) => {
-    if (!/^[0-9]*[.,]?[0-9]{0,2}$/.test(raw)) return;
-    setter(raw);
-  };
+  const computed = useMemo(() => {
+    let totalUsd = 0;
+    const byId: Record<
+      string,
+      { total: number; billsTotal: number; loose: number; lines: DenominationLine[]; symbol: string; rate: number }
+    > = {};
+
+    for (const cas of arqueableCasillas) {
+      const cur = getCurrencyByCode(cas.monedaCodigo);
+      const symbol = cur?.simbolo ?? '$';
+      const rate = cas.monedaCodigo === 'VES' ? exchangeRate : cur?.tasaPorUsd ?? 1;
+      const calc = computeDraftTotal(cas, drafts[cas.id] ?? emptyDraft(cas));
+      byId[cas.id] = { ...calc, symbol, rate };
+      totalUsd = addMoney(totalUsd, toUsdByRate(calc.total, cas.monedaCodigo, rate));
+    }
+    return { byId, totalUsd: round2(totalUsd) };
+  }, [arqueableCasillas, drafts, getCurrencyByCode, exchangeRate]);
 
   const handleReset = () => {
-    setUsdCounts(buildEmptyCounts(USD_DENOMINATIONS));
-    setUsdLoose('');
-    setVesCounts(buildEmptyCounts(VES_DENOMINATIONS));
-    setVesLoose('');
-    setBovedaAmountRaw('');
-    setBovedaRef('');
+    const next: Record<string, CasillaDraft> = {};
+    for (const cas of arqueableCasillas) next[cas.id] = emptyDraft(cas);
+    setDrafts(next);
     setNote('');
     setConfirmStep(false);
     setError(null);
@@ -160,75 +175,68 @@ export function ArqueoView({
 
   const handleConfirmClose = async () => {
     setError(null);
-    const effectiveResponsible = canEditResponsible
-      ? responsible.trim()
-      : activeUserName;
-
+    const effectiveResponsible = canEditResponsible ? responsible.trim() : activeUserName;
     if (!effectiveResponsible) {
       setError('Indica el nombre del responsable del conteo.');
       setConfirmStep(false);
       return;
     }
 
-    const methods: ArqueoMethodInput[] = [
-      {
-        method: 'EFECTIVO_USD',
-        countedAmount: round2(usdCalc.total),
-        denominations: usdCalc.lines,
-        looseAmount: usdCalc.loose,
-      },
-      {
-        method: 'EFECTIVO_VES',
-        countedAmount: round2(vesCalc.total),
-        denominations: vesCalc.lines,
-        looseAmount: vesCalc.loose,
-      },
-      ...(includeBovedaInArqueo
-        ? [
-            {
-              method: 'BOVEDA' as PaymentMethod,
-              countedAmount: round2(bovedaTotal),
-              reference: bovedaRef.trim() || undefined,
-            },
-          ]
-        : []),
-    ];
+    const items: ArqueoItemInput[] = arqueableCasillas.map((cas) => {
+      const draft = drafts[cas.id] ?? emptyDraft(cas);
+      const calc = computed.byId[cas.id];
+      return {
+        casillaId: cas.id,
+        countedAmount: round2(calc?.total ?? 0),
+        denominations: cas.usaCalculadoraBilletes ? calc?.lines : undefined,
+        looseAmount: cas.usaCalculadoraBilletes ? calc?.loose : undefined,
+        reference: draft.reference.trim() || undefined,
+      };
+    });
 
     setSubmitting(true);
     try {
       const record = await onSubmitArqueo({
         createdBy: effectiveResponsible,
         note: note.trim() || 'Arqueo ciego de caja única',
-        methods,
+        items,
       });
       setClosedRecord(record);
       setConfirmStep(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo cerrar el arqueo.');
+      setError(err instanceof Error ? err.message : 'No se pudo completar el arqueo.');
       setConfirmStep(false);
     } finally {
       setSubmitting(false);
     }
   };
 
-  // ---------------- REVEALED RESULT VIEW (ONLY AFTER CONFIRMATION) ----------------
+  // Result view (revealed ONLY after confirming close)
   if (closedRecord) {
     const isBalanced = closedRecord.overallStatus === 'CUADRADO';
     const isMixed = closedRecord.overallStatus === 'MIXTO';
-    const isShort = closedRecord.overallStatus === 'FALTANTE' || closedRecord.totalDifferenceUsd < 0;
+    const isShortage = closedRecord.overallStatus === 'FALTANTE';
 
     return (
-      <div className="space-y-6 animate-fade-in">
-        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xs sm:p-8">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex items-start gap-4">
+      <div className="space-y-6">
+        <section
+          className={`rounded-2xl border p-6 shadow-xs ${
+            isMixed
+              ? 'border-amber-300 bg-amber-50'
+              : isShortage
+              ? 'border-rose-200 bg-[#FFF1F2]'
+              : 'border-emerald-200 bg-[#ECFDF5]'
+          }`}
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
               <div
-                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
                   isMixed
-                    ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
-                    : isBalanced || !isShort
-                    ? 'bg-[#ECFDF5] text-[#059669]'
-                    : 'bg-[#FFF1F2] text-[#E11D48]'
+                    ? 'bg-amber-200/70 text-amber-800'
+                    : isShortage
+                    ? 'bg-rose-200/70 text-[#E11D48]'
+                    : 'bg-emerald-200/70 text-[#059669]'
                 }`}
               >
                 {isBalanced ? (
@@ -241,43 +249,40 @@ export function ArqueoView({
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-lg bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700">
-                    {closedRecord.folio}
-                  </span>
+                  <h2 className="text-lg font-extrabold text-slate-900">
+                    {isMixed
+                      ? 'Arqueo con Descuadres (Mixto)'
+                      : isBalanced
+                      ? `Arqueo ${closedRecord.folio} Cuadrado`
+                      : isShortage
+                      ? `Arqueo ${closedRecord.folio} con Faltante`
+                      : `Arqueo ${closedRecord.folio} con Sobrante`}
+                  </h2>
                   <ArqueoStatusBadge status={closedRecord.overallStatus} />
                 </div>
-                <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900">
-                  {isBalanced
-                    ? 'Caja Cuadrada — Sin Diferencias'
-                    : isMixed
-                    ? 'Arqueo con Descuadres (Mixto)'
-                    : isShort
-                    ? 'Arqueo Cerrado con Faltante'
-                    : 'Arqueo Cerrado con Sobrante'}
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  {closedRecord.adjustmentsCount === 1
-                    ? 'Se generó automáticamente 1 movimiento de tipo AJUSTE_ARQUEO para sincronizar el saldo en tiempo real con el conteo físico.'
-                    : closedRecord.adjustmentsCount > 1
-                    ? `Se generaron automáticamente ${closedRecord.adjustmentsCount} movimientos de tipo AJUSTE_ARQUEO para sincronizar el saldo en tiempo real con el conteo físico.`
-                    : 'El conteo físico coincidió exactamente con el saldo esperado por el sistema. No se requirió ajuste.'}
+                <p className="mt-1 text-xs text-slate-700">
+                  {closedRecord.adjustmentsCount === 0
+                    ? 'El dinero contado coincidió exactamente con el sistema en todas las casillas arqueadas.'
+                    : closedRecord.adjustmentsCount === 1
+                    ? 'Se generó automáticamente 1 movimiento AJUSTE_ARQUEO para cuadrar el saldo.'
+                    : `Se generaron automáticamente ${closedRecord.adjustmentsCount} movimientos AJUSTE_ARQUEO para cuadrar el saldo.`}
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => onOpenReceipt(closedRecord)}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#00B19D] px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-[#00B19D]/20 transition-colors hover:bg-[#009B89]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-slate-800 border border-slate-200 hover:bg-slate-50"
               >
-                <Printer className="h-4 w-4" />
-                Imprimir Comprobante
+                <Printer className="h-4 w-4 text-[#008575]" />
+                Ver / Imprimir Acta
               </button>
               <button
                 type="button"
                 onClick={handleReset}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#00B19D] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#009B89]"
               >
                 <RotateCcw className="h-4 w-4" />
                 Nuevo Arqueo
@@ -285,70 +290,43 @@ export function ArqueoView({
             </div>
           </div>
 
-          {/* Consolidated Reveal Cards */}
-          <div className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Saldo en Sistema
-              </p>
-              <p className="mt-2 text-2xl font-extrabold text-slate-900 tabular-nums">
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-xl bg-white/90 p-3.5 border border-white">
+              <p className="text-[11px] font-semibold uppercase text-slate-500">Esperado (USD eq.)</p>
+              <p className="mt-1 text-xl font-extrabold text-slate-900 tabular-nums">
                 {formatCurrency(closedRecord.totalExpectedUsd, 'USD')}
               </p>
-              <p className="mt-1 text-xs text-slate-400">USD eq. al instante del cierre</p>
             </div>
-
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Saldo Contado
-              </p>
-              <p className="mt-2 text-2xl font-extrabold text-slate-900 tabular-nums">
+            <div className="rounded-xl bg-white/90 p-3.5 border border-white">
+              <p className="text-[11px] font-semibold uppercase text-slate-500">Contado (USD eq.)</p>
+              <p className="mt-1 text-xl font-extrabold text-slate-900 tabular-nums">
                 {formatCurrency(closedRecord.totalCountedUsd, 'USD')}
               </p>
-              <p className="mt-1 text-xs text-slate-400">USD eq. contado físicamente</p>
             </div>
-
-            <div
-              className={`rounded-xl border p-5 ${
-                isMixed
-                  ? 'border-amber-200 bg-amber-50'
-                  : isShort
-                  ? 'border-rose-200 bg-[#FFF1F2]'
-                  : 'border-emerald-200 bg-[#ECFDF5]'
-              }`}
-            >
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
-                Diferencia neta (USD eq.)
-              </p>
+            <div className="rounded-xl bg-white/90 p-3.5 border border-white">
+              <p className="text-[11px] font-semibold uppercase text-slate-500">Diferencia Neta (USD eq.)</p>
               <p
-                className={`mt-2 text-2xl font-extrabold tabular-nums ${
+                className={`mt-1 text-xl font-extrabold tabular-nums ${
                   isMixed
-                    ? 'text-amber-800'
-                    : isShort
+                    ? 'text-amber-700'
+                    : closedRecord.totalDifferenceUsd < 0
                     ? 'text-[#E11D48]'
                     : 'text-[#059669]'
                 }`}
               >
                 {formatCurrency(closedRecord.totalDifferenceUsd, 'USD', true)}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
-                {isBalanced
-                  ? 'Exacto ($0.00)'
-                  : isMixed
-                  ? 'Hay faltantes y sobrantes por moneda'
-                  : isShort
-                  ? 'Ajustado como Salida'
-                  : 'Ajustado como Entrada'}
-              </p>
             </div>
           </div>
+        </section>
 
-          {/* Per-method comparison table */}
-          <div className="mt-6 overflow-x-auto rounded-xl border border-[#E2E8F0]">
-            <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+        <section className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <th className="px-5 py-3">Método</th>
-                  <th className="px-4 py-3 text-right">Saldo en Sistema</th>
+                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase text-slate-500">
+                  <th className="px-5 py-3">Casilla</th>
+                  <th className="px-4 py-3 text-right">Saldo Sistema</th>
                   <th className="px-4 py-3 text-right">Saldo Contado</th>
                   <th className="px-4 py-3 text-right">Diferencia</th>
                   <th className="px-4 py-3">Estado</th>
@@ -356,37 +334,39 @@ export function ArqueoView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {closedRecord.methods.map((item) => {
-                  const label = getMethodLabel(item.method);
+                {closedRecord.items.map((item) => {
                   const short = item.difference < 0;
                   return (
-                    <tr key={item.method}>
+                    <tr key={item.casillaId}>
                       <td className="px-5 py-3.5 font-semibold text-slate-900">
-                        {label}
+                        {item.casillaNombre}
+                        <span className="ml-1.5 text-[10px] font-normal text-slate-400">
+                          {item.currencyCode}
+                        </span>
                       </td>
                       <td className="px-4 py-3.5 text-right text-slate-700 tabular-nums">
-                        {formatByMethod(item.expectedAmount, item.method)}
+                        {formatWithSymbol(item.expectedAmount, item.currencySymbol)}
                       </td>
                       <td className="px-4 py-3.5 text-right font-semibold text-slate-900 tabular-nums">
-                        {formatByMethod(item.countedAmount, item.method)}
+                        {formatWithSymbol(item.countedAmount, item.currencySymbol)}
                       </td>
                       <td
                         className={`px-4 py-3.5 text-right font-bold tabular-nums ${
                           short ? 'text-[#E11D48]' : 'text-[#059669]'
                         }`}
                       >
-                        {formatByMethod(item.difference, item.method, true)}
+                        {formatWithSymbol(item.difference, item.currencySymbol, true)}
                       </td>
                       <td className="px-4 py-3.5">
                         <ArqueoStatusBadge status={item.status} />
                       </td>
-                      <td className="px-5 py-3.5 text-xs">
+                      <td className="px-5 py-3.5 text-slate-500">
                         {item.adjustmentMovementFolio ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-bold text-amber-800">
-                            AJUSTE_ARQUEO · {item.adjustmentMovementFolio}
+                          <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                            {item.adjustmentMovementFolio}
                           </span>
                         ) : (
-                          <span className="text-slate-400">Sin ajuste</span>
+                          '—'
                         )}
                       </td>
                     </tr>
@@ -396,53 +376,41 @@ export function ArqueoView({
             </table>
           </div>
 
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-5">
-            <p className="text-xs text-slate-500">
-              Responsable: <strong className="text-slate-700">{closedRecord.createdBy}</strong> · Tasa ref.{' '}
-              <strong className="text-slate-700 tabular-nums">
-                1 USD = Bs. {formatExchangeRate(closedRecord.exchangeRateVesPerUsd)}
-              </strong>
-            </p>
-            {canViewArqueoHistory && (
+          {canViewArqueoHistory && (
+            <div className="flex justify-end border-t border-[#E2E8F0] px-5 py-3.5">
               <button
                 type="button"
                 onClick={onGoToReports}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#00B19D] hover:text-[#008575]"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#008575] hover:underline"
               >
-                Ver en Historial de Arqueos
+                Ver historial completo de arqueos
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </section>
       </div>
     );
   }
 
-  // ---------------- BLIND COUNTING VIEW (NO SYSTEM BALANCE SHOWN!) ----------------
-  const methodTotalIcon = (method: PaymentMethod) =>
-    method === 'EFECTIVO_USD' ? Banknote : method === 'EFECTIVO_VES' ? Coins : Vault;
-
   return (
     <div className="space-y-6">
-      {/* Blind security banner */}
-      <section className="flex flex-col gap-4 rounded-2xl border border-[#99E0D7] bg-[#E6F7F5]/65 p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-3.5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#00B19D] text-white shadow-sm shadow-[#00B19D]/20">
+      {/* Blind rule banner */}
+      <section className="flex flex-col gap-3 rounded-2xl border border-[#99E0D7] bg-[#E6F7F5]/65 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-[#008575] shadow-xs">
             <EyeOff className="h-5 w-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-slate-900">
-                Arqueo Ciego Activo
-              </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900">Arqueo Ciego Activo</h2>
               <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#008575] border border-[#99E0D7]">
                 <ShieldCheck className="h-3 w-3" />
                 Saldos ocultos
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-600">
-              Por seguridad, el sistema <strong>no muestra cuánto dinero espera</strong>. Cuenta tus billetes{includeBovedaInArqueo ? ` y verifica el saldo de ${getMethodLabel('BOVEDA')}` : ''}; la comparación se revelará únicamente al confirmar el cierre.
+              Por seguridad, el sistema <strong>no muestra cuánto dinero espera</strong>. Se incluyen únicamente las {arqueableCasillas.length} casillas activas marcadas para arqueo diario.
             </p>
           </div>
         </div>
@@ -450,305 +418,234 @@ export function ArqueoView({
         <button
           type="button"
           onClick={handleReset}
-          className="inline-flex items-center gap-1.5 self-start rounded-xl border border-[#99E0D7] bg-white px-3 py-2 text-xs font-semibold text-[#008575] transition-colors hover:bg-[#E6F7F5] sm:self-center shrink-0"
+          className="inline-flex items-center gap-1.5 self-start rounded-xl border border-[#99E0D7] bg-white px-3 py-2 text-xs font-semibold text-[#008575] hover:bg-[#E6F7F5] sm:self-center shrink-0"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           Limpiar conteo
         </button>
       </section>
 
-      {/* Cash calculators side by side */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        {/* EFECTIVO USD */}
-        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6">
-          <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-                <Banknote className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Efectivo USD</h3>
-                <p className="text-xs text-slate-500">Calculadora de billetes</p>
-              </div>
-            </div>
-            <div className="text-right">
-              <p className="text-[11px] font-medium text-slate-400">Total contado</p>
-              <p className="text-xl font-extrabold text-slate-900 tabular-nums">
-                {formatCurrency(usdCalc.total, 'USD')}
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-4 space-y-2.5">
-            {USD_DENOMINATIONS.map((denom) => {
-              const qty = Math.max(0, Math.floor(Number(usdCounts[denom]) || 0));
-              const subtotal = mulMoney(qty, denom);
-              return (
-                <div
-                  key={denom}
-                  className="grid grid-cols-[84px_1fr_110px] items-center gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/70 px-3 py-2"
-                >
-                  <span className="text-sm font-bold text-slate-800 tabular-nums">
-                    ${denom}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-slate-400">×</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      placeholder="0"
-                      value={usdCounts[denom]}
-                      onChange={(e) => handleCountChange(setUsdCounts, denom, e.target.value)}
-                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-center text-sm font-semibold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none focus:ring-2 focus:ring-[#00B19D]/15"
-                    />
-                  </div>
-                  <span className="text-right text-sm font-semibold text-slate-700 tabular-nums">
-                    {formatCurrency(subtotal, 'USD')}
-                  </span>
-                </div>
-              );
-            })}
-
-            {/* Monedas / otros USD */}
-            <div className="grid grid-cols-[84px_1fr_110px] items-center gap-3 rounded-xl border border-dashed border-[#CBD5E1] bg-white px-3 py-2">
-              <span className="text-xs font-semibold text-slate-500">Monedas</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                placeholder="0.00"
-                value={usdLoose}
-                onChange={(e) => handleDecimalChange(setUsdLoose, e.target.value)}
-                className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-center text-sm font-semibold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none focus:ring-2 focus:ring-[#00B19D]/15"
-              />
-              <span className="text-right text-sm font-semibold text-slate-700 tabular-nums">
-                {formatCurrency(usdCalc.loose, 'USD')}
-              </span>
-            </div>
-          </div>
+      {arqueableCasillas.length === 0 ? (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center text-sm text-amber-800">
+          No hay casillas activas con <strong>&ldquo;Incluir en Arqueo Diario&rdquo;</strong> habilitado. Actívalo desde <strong>Configuración</strong>.
         </section>
+      ) : (
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+          {arqueableCasillas.map((cas) => {
+            const Icon = getCasillaIcon(cas.icono);
+            const style = getCasillaColorStyle(cas.color);
+            const draft = drafts[cas.id] ?? emptyDraft(cas);
+            const calc = computed.byId[cas.id];
+            const denoms = getDenominationsForCurrency(cas.monedaCodigo);
+            const symbol = calc?.symbol ?? '$';
 
-        {/* EFECTIVO VES */}
-        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6">
-          <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
-                <Coins className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Efectivo VES</h3>
-                <p className="text-xs text-slate-500">Calculadora de billetes Bs.</p>
-              </div>
-            </div>
-            <div className="text-right">
-              <p className="text-[11px] font-medium text-slate-400">Total contado</p>
-              <p className="text-xl font-extrabold text-slate-900 tabular-nums">
-                {formatCurrency(vesCalc.total, 'VES')}
-              </p>
-              <p className="text-[11px] text-slate-400 tabular-nums">
-                ≈ {formatCurrency(toUsdEquivalent(vesCalc.total, 'VES', exchangeRate), 'USD')} ref.
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {VES_DENOMINATIONS.map((denom) => {
-              const qty = Math.max(0, Math.floor(Number(vesCounts[denom]) || 0));
-              const subtotal = mulMoney(qty, denom);
-              return (
-                <div
-                  key={denom}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/70 px-3 py-2"
-                >
-                  <span className="w-16 shrink-0 text-xs font-bold text-slate-800 tabular-nums">
-                    Bs. {denom}
-                  </span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    placeholder="0"
-                    value={vesCounts[denom]}
-                    onChange={(e) => handleCountChange(setVesCounts, denom, e.target.value)}
-                    className="w-16 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-center text-xs font-semibold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none focus:ring-2 focus:ring-[#00B19D]/15"
-                  />
-                  <span className="flex-1 text-right text-xs font-semibold text-slate-700 tabular-nums">
-                    {formatCurrency(subtotal, 'VES').replace('Bs. ', '')}
-                  </span>
+            return (
+              <section
+                key={cas.id}
+                className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6 flex flex-col gap-4"
+              >
+                <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-4">
+                  <div className="flex items-center gap-3">
+                    <div className={`flex h-10 w-10 items-center justify-center rounded-xl ${style.iconBg}`}>
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">{cas.nombre}</h3>
+                      <p className="text-xs text-slate-500">
+                        {cas.usaCalculadoraBilletes ? 'Calculadora de billetes' : 'Conteo numérico directo'} · {cas.monedaCodigo}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Subtotal contado
+                    </p>
+                    <p className="text-lg font-extrabold text-slate-900 tabular-nums">
+                      {formatWithSymbol(calc?.total ?? 0, symbol)}
+                    </p>
+                  </div>
                 </div>
-              );
-            })}
-          </div>
 
-          <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-dashed border-[#CBD5E1] bg-white px-3 py-2">
-            <span className="text-xs font-semibold text-slate-500">
-              Otros / Monedas (Bs.)
-            </span>
+                {cas.usaCalculadoraBilletes ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                      <Calculator className="h-3.5 w-3.5" />
+                      Cantidad por denominación
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {denoms.map((denom) => {
+                        const raw = draft.counts[String(denom)] ?? '';
+                        const qty = Math.max(0, Math.floor(Number(raw) || 0));
+                        const sub = mulMoney(qty, denom);
+                        return (
+                          <div
+                            key={denom}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2"
+                          >
+                            <span className="text-xs font-bold text-slate-700 tabular-nums">
+                              {symbol} {denom}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                placeholder="0"
+                                value={raw}
+                                onChange={(e) => {
+                                  if (!/^[0-9]*$/.test(e.target.value)) return;
+                                  updateDraft(cas.id, (prev) => ({
+                                    ...prev,
+                                    counts: { ...prev.counts, [String(denom)]: e.target.value },
+                                  }));
+                                }}
+                                className="w-16 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-center text-xs font-bold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none"
+                              />
+                              <span className="w-16 text-right text-[11px] font-semibold text-slate-500 tabular-nums">
+                                {formatWithSymbol(sub, symbol)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-1">
+                      <label className="mb-1 block text-xs font-semibold text-slate-500">
+                        Monedas / pico adicional ({cas.monedaCodigo})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="0.00"
+                        value={draft.loose}
+                        onChange={(e) => {
+                          if (!/^[0-9]*[.,]?[0-9]{0,2}$/.test(e.target.value)) return;
+                          updateDraft(cas.id, (prev) => ({ ...prev, loose: e.target.value }));
+                        }}
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-sm font-semibold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Monto contado ({cas.monedaCodigo})
+                      </label>
+                      <div className="relative">
+                        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-bold text-slate-400">
+                          {symbol}
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="0.00"
+                          value={draft.directAmount}
+                          onChange={(e) => {
+                            if (!/^[0-9]*[.,]?[0-9]{0,2}$/.test(e.target.value)) return;
+                            updateDraft(cas.id, (prev) => ({ ...prev, directAmount: e.target.value }));
+                          }}
+                          className="w-full rounded-xl border border-[#E2E8F0] bg-white py-3 pl-14 pr-4 text-xl font-bold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none focus:ring-4 focus:ring-[#00B19D]/10"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Referencia <span className="font-normal text-slate-400">(opcional)</span>
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ej. Cierre / sobre verificado"
+                        value={draft.reference}
+                        onChange={(e) =>
+                          updateDraft(cas.id, (prev) => ({ ...prev, reference: e.target.value }))
+                        }
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#00B19D] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Responsable + Observaciones + Submit */}
+      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6 space-y-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <span className="inline-flex items-center gap-1.5">
+                <User className="h-3.5 w-3.5" />
+                Responsable del conteo *
+              </span>
+              {!canEditResponsible && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-400">
+                  <Lock className="h-3 w-3" />
+                  Bloqueado
+                </span>
+              )}
+            </label>
             <input
               type="text"
-              inputMode="decimal"
-              placeholder="0.00"
-              value={vesLoose}
-              onChange={(e) => handleDecimalChange(setVesLoose, e.target.value)}
-              className="w-32 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-right text-sm font-semibold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none focus:ring-2 focus:ring-[#00B19D]/15"
+              readOnly={!canEditResponsible}
+              value={canEditResponsible ? responsible : activeUserName}
+              onChange={(e) => setResponsible(e.target.value)}
+              className={`w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-medium ${
+                canEditResponsible
+                  ? 'bg-white text-slate-900 focus:border-[#00B19D] focus:outline-none'
+                  : 'bg-slate-50 text-slate-500 cursor-not-allowed'
+              }`}
             />
-          </div>
-        </section>
-      </div>
-
-      {/* BOVEDA + Responsable + Notes */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {includeBovedaInArqueo && (
-          <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6">
-            <div className="flex items-center gap-3 border-b border-[#E2E8F0] pb-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-50 text-violet-600">
-                <Vault className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">{getMethodLabel('BOVEDA')}</h3>
-                <p className="text-xs text-slate-500">Efectivo USD resguardado</p>
-              </div>
-            </div>
-
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Monto contado (USD)
-                </label>
-                <div className="relative">
-                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-bold text-slate-400">
-                    $
-                  </span>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="0.00"
-                    value={bovedaAmountRaw}
-                    onChange={(e) => handleDecimalChange(setBovedaAmountRaw, e.target.value)}
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-white py-3 pl-9 pr-4 text-xl font-bold text-slate-900 tabular-nums focus:border-[#00B19D] focus:outline-none focus:ring-4 focus:ring-[#00B19D]/10"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Referencia / Nota <span className="font-normal text-slate-400">(opcional)</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ej. Sobre principal verificado"
-                  value={bovedaRef}
-                  onChange={(e) => setBovedaRef(e.target.value)}
-                  className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#00B19D] focus:outline-none focus:ring-4 focus:ring-[#00B19D]/10"
-                />
-              </div>
-            </div>
-          </section>
-        )}
-
-        <section
-          className={`rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6 flex flex-col justify-between gap-5 ${
-            includeBovedaInArqueo ? 'lg:col-span-2' : 'lg:col-span-3'
-          }`}
-        >
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1.5 flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <span className="inline-flex items-center gap-1.5">
-                  <User className="h-3.5 w-3.5" />
-                  Responsable del conteo *
-                </span>
-                {!canEditResponsible && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold normal-case text-slate-400">
-                    <Lock className="h-3 w-3" />
-                    Fijado por cuenta
-                  </span>
-                )}
-              </label>
-              <input
-                type="text"
-                value={canEditResponsible ? responsible : activeUserName}
-                readOnly={!canEditResponsible}
-                disabled={!canEditResponsible}
-                onChange={(e) => {
-                  if (canEditResponsible) setResponsible(e.target.value);
-                }}
-                placeholder="Nombre del cajero o auditor"
-                className={`w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm ${
-                  canEditResponsible
-                    ? 'bg-white text-slate-900 focus:border-[#00B19D] focus:outline-none focus:ring-4 focus:ring-[#00B19D]/10'
-                    : 'cursor-not-allowed bg-[#F8FAFC] font-medium text-slate-600'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <Calculator className="h-3.5 w-3.5" />
-                Total contado (USD eq. ciego)
-              </label>
-              <div className="flex h-[42px] items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5">
-                <span className="text-lg font-extrabold text-slate-900 tabular-nums">
-                  {formatCurrency(blindTotalUsd, 'USD')}
-                </span>
-                <span className="text-[11px] font-medium text-slate-400">
-                  Sin comparar aún
-                </span>
-              </div>
-            </div>
           </div>
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Observaciones del turno / cierre
+              Observaciones del cierre
             </label>
-            <textarea
-              rows={2}
+            <input
+              type="text"
+              placeholder="Ej. Cierre turno tarde sin novedades"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Ej. Cierre vespertino de caja única, billetes en buen estado..."
-              className="w-full resize-none rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#00B19D] focus:outline-none focus:ring-4 focus:ring-[#00B19D]/10"
+              className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#00B19D] focus:outline-none"
             />
           </div>
+        </div>
 
-          {/* Blind subtotal chips */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {(includeBovedaInArqueo
-                ? (['EFECTIVO_USD', 'EFECTIVO_VES', 'BOVEDA'] as PaymentMethod[])
-                : (['EFECTIVO_USD', 'EFECTIVO_VES'] as PaymentMethod[])
-              ).map((m) => {
-                const Icon = methodTotalIcon(m);
-                const val =
-                  m === 'EFECTIVO_USD'
-                    ? usdCalc.total
-                    : m === 'EFECTIVO_VES'
-                    ? vesCalc.total
-                    : bovedaTotal;
-                return (
-                  <span
-                    key={m}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1 font-semibold text-slate-700 tabular-nums"
-                  >
-                    <Icon className="h-3.5 w-3.5 text-slate-400" />
-                    {formatByMethod(val, m)}
-                  </span>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setError(null);
-                setConfirmStep(true);
-              }}
-              className="inline-flex items-center gap-2 rounded-2xl bg-[#00B19D] px-6 py-3 text-sm font-bold text-white shadow-md shadow-[#00B19D]/20 transition-all hover:bg-[#009B89] active:scale-[0.98]"
-            >
-              <ShieldCheck className="h-4 w-4" />
-              Confirmar y Cerrar Arqueo
-            </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {arqueableCasillas.map((cas) => {
+              const Icon = getCasillaIcon(cas.icono);
+              const calc = computed.byId[cas.id];
+              return (
+                <span
+                  key={cas.id}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1 font-semibold text-slate-700 tabular-nums"
+                >
+                  <Icon className="h-3.5 w-3.5 text-slate-400" />
+                  {cas.nombre}: {formatWithSymbol(calc?.total ?? 0, calc?.symbol ?? '$')}
+                </span>
+              );
+            })}
           </div>
-        </section>
-      </div>
+
+          <button
+            type="button"
+            disabled={arqueableCasillas.length === 0}
+            onClick={() => {
+              setError(null);
+              setConfirmStep(true);
+            }}
+            className="inline-flex items-center gap-2 rounded-2xl bg-[#00B19D] px-6 py-3 text-sm font-bold text-white shadow-md shadow-[#00B19D]/20 hover:bg-[#009B89] disabled:opacity-50"
+          >
+            <ShieldCheck className="h-4 w-4" />
+            Confirmar y Cerrar Arqueo
+          </button>
+        </div>
+      </section>
 
       {error && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
@@ -756,7 +653,6 @@ export function ArqueoView({
         </div>
       )}
 
-      {/* Confirmation modal before revealing system balances & posting auto-adjustments */}
       {confirmStep && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px] animate-fade-in"
@@ -769,61 +665,52 @@ export function ArqueoView({
                 <AlertTriangle className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  ¿Confirmar conteo ciego?
-                </h3>
+                <h3 className="text-base font-bold text-slate-900">¿Confirmar conteo ciego?</h3>
                 <p className="mt-1 text-xs leading-relaxed text-slate-500">
                   Al confirmar se revelará el saldo esperado por el sistema. Si existe faltante o sobrante, se creará automáticamente un movimiento{' '}
-                  <strong className="text-slate-700">AJUSTE_ARQUEO</strong> inmutable para dejar la caja cuadrada.
+                  <strong className="text-slate-700">AJUSTE_ARQUEO</strong> inmutable.
                 </p>
               </div>
             </div>
 
             <div className="mt-4 space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-500">{getMethodLabel('EFECTIVO_USD')} contado</span>
-                <strong className="text-slate-900 tabular-nums">
-                  {formatCurrency(usdCalc.total, 'USD')}
-                </strong>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">{getMethodLabel('EFECTIVO_VES')} contado</span>
-                <strong className="text-slate-900 tabular-nums">
-                  {formatCurrency(vesCalc.total, 'VES')}
-                </strong>
-              </div>
-              {includeBovedaInArqueo && (
-                <div className="flex justify-between">
-                  <span className="text-slate-500">{getMethodLabel('BOVEDA')} contado</span>
-                  <strong className="text-slate-900 tabular-nums">
-                    {formatCurrency(bovedaTotal, 'USD')}
-                  </strong>
-                </div>
-              )}
+              {arqueableCasillas.map((cas) => {
+                const calc = computed.byId[cas.id];
+                return (
+                  <div key={cas.id} className="flex justify-between">
+                    <span className="text-slate-500">{cas.nombre}</span>
+                    <strong className="text-slate-900 tabular-nums">
+                      {formatWithSymbol(calc?.total ?? 0, calc?.symbol ?? '$')}
+                    </strong>
+                  </div>
+                );
+              })}
               <div className="flex justify-between border-t border-[#E2E8F0] pt-2 text-sm">
                 <span className="font-semibold text-slate-700">Total contado (USD eq.)</span>
                 <strong className="text-[#008575] tabular-nums">
-                  {formatCurrency(blindTotalUsd, 'USD')}
+                  {formatCurrency(computed.totalUsd, 'USD')}
                 </strong>
               </div>
+              <p className="text-[10px] text-slate-400">
+                Tasa ref. VES: Bs. {formatExchangeRate(exchangeRate)}
+              </p>
             </div>
 
             <div className="mt-5 flex items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={() => setConfirmStep(false)}
-                disabled={submitting}
-                className="rounded-xl border border-[#E2E8F0] px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                className="rounded-xl border border-[#E2E8F0] px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
               >
-                Revisar conteo
+                Volver a revisar
               </button>
               <button
                 type="button"
-                onClick={handleConfirmClose}
                 disabled={submitting}
-                className="rounded-xl bg-[#00B19D] px-4 py-2 text-sm font-bold text-white hover:bg-[#009B89] disabled:opacity-60"
+                onClick={() => void handleConfirmClose()}
+                className="rounded-xl bg-[#00B19D] px-4 py-2 text-xs font-bold text-white hover:bg-[#009B89] disabled:opacity-60"
               >
-                {submitting ? 'Procesando...' : 'Sí, revelar y cerrar'}
+                {submitting ? 'Cerrando...' : 'Sí, cerrar arqueo'}
               </button>
             </div>
           </div>

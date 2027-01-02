@@ -8,28 +8,38 @@ import {
   type ReactNode,
 } from 'react';
 import { cashService } from '../services/cashService';
-import type { PaymentMethod, SystemConfig, SystemConfigPatch } from '../types/cash';
+import type {
+  Casilla,
+  CreateCasillaInput,
+  CurrencyRate,
+  SystemConfig,
+  SystemConfigPatch,
+  UpdateCasillaInput,
+  UpsertCurrencyInput,
+} from '../types/cash';
 import { useAuth } from './AuthContext';
 
 export const DEFAULT_SYSTEM_CONFIG: SystemConfig = {
   nombreNegocio: 'KPITAL',
   subtituloNegocio: 'Tesorería de Caja Única',
-  etiquetaUsd: 'Efectivo USD',
-  etiquetaVes: 'Efectivo VES',
-  etiquetaBoveda: 'Bóveda',
-  bovedaEnArqueoOperador: true,
-  operadorPuedeSacarBoveda: true,
   updatedAt: '',
 };
 
 interface SystemConfigContextValue {
   config: SystemConfig;
+  casillas: Casilla[];
+  activeCasillas: Casilla[];
+  currencies: CurrencyRate[];
   loadingConfig: boolean;
   simulatedRole?: 'ADMIN' | 'OPERADOR';
   refreshConfig: () => Promise<void>;
   updateConfig: (patch: SystemConfigPatch) => Promise<SystemConfig>;
-  getMethodLabel: (method: PaymentMethod) => string;
-  getMethodLabelsMap: () => Record<PaymentMethod, string>;
+  upsertCurrency: (input: UpsertCurrencyInput) => Promise<CurrencyRate>;
+  createCasilla: (input: CreateCasillaInput) => Promise<Casilla>;
+  updateCasilla: (id: string, patch: UpdateCasillaInput) => Promise<Casilla>;
+  reorderCasillas: (orderedIds: string[]) => Promise<void>;
+  getCasillaById: (id?: string) => Casilla | undefined;
+  getCurrencyByCode: (code?: string) => CurrencyRate | undefined;
 }
 
 const SystemConfigContext = createContext<SystemConfigContextValue | null>(null);
@@ -37,20 +47,29 @@ const SystemConfigContext = createContext<SystemConfigContextValue | null>(null)
 export function SystemConfigProvider({ children }: { children: ReactNode }) {
   const { user, isTecnico } = useAuth();
   const [config, setConfig] = useState<SystemConfig>(DEFAULT_SYSTEM_CONFIG);
+  const [casillas, setCasillas] = useState<Casilla[]>([]);
+  const [currencies, setCurrencies] = useState<CurrencyRate[]>([]);
   const [loadingConfig, setLoadingConfig] = useState(false);
 
   const refreshConfig = useCallback(async () => {
     if (!user || isTecnico) {
       setConfig(DEFAULT_SYSTEM_CONFIG);
+      setCasillas([]);
+      setCurrencies([]);
       return;
     }
     setLoadingConfig(true);
     try {
-      const next = await cashService.getSystemConfig();
-      setConfig(next);
+      const [nextConfig, nextCasillas, nextCurrencies] = await Promise.all([
+        cashService.getSystemConfig(),
+        cashService.getCasillas(true),
+        cashService.getCurrencies(),
+      ]);
+      setConfig(nextConfig);
+      setCasillas(nextCasillas);
+      setCurrencies(nextCurrencies);
     } catch {
-      // Mantener valores por defecto si aún no se ejecutó la migración SQL
-      setConfig(DEFAULT_SYSTEM_CONFIG);
+      // Silencio defensivo si la migración aún no se aplicó
     } finally {
       setLoadingConfig(false);
     }
@@ -66,34 +85,83 @@ export function SystemConfigProvider({ children }: { children: ReactNode }) {
     return updated;
   }, []);
 
-  const getMethodLabel = useCallback(
-    (method: PaymentMethod): string => {
-      if (method === 'EFECTIVO_USD') return config.etiquetaUsd || 'Efectivo USD';
-      if (method === 'EFECTIVO_VES') return config.etiquetaVes || 'Efectivo VES';
-      return config.etiquetaBoveda || 'Bóveda';
+  const upsertCurrency = useCallback(async (input: UpsertCurrencyInput): Promise<CurrencyRate> => {
+    const updated = await cashService.upsertCurrency(input);
+    const list = await cashService.getCurrencies();
+    setCurrencies(list);
+    return updated;
+  }, []);
+
+  const createCasilla = useCallback(async (input: CreateCasillaInput): Promise<Casilla> => {
+    const created = await cashService.createCasilla(input);
+    const list = await cashService.getCasillas(true);
+    setCasillas(list);
+    return created;
+  }, []);
+
+  const updateCasilla = useCallback(
+    async (id: string, patch: UpdateCasillaInput): Promise<Casilla> => {
+      const updated = await cashService.updateCasilla(id, patch);
+      const list = await cashService.getCasillas(true);
+      setCasillas(list);
+      return updated;
     },
-    [config.etiquetaUsd, config.etiquetaVes, config.etiquetaBoveda]
+    []
   );
 
-  const getMethodLabelsMap = useCallback(
-    (): Record<PaymentMethod, string> => ({
-      EFECTIVO_USD: config.etiquetaUsd || 'Efectivo USD',
-      EFECTIVO_VES: config.etiquetaVes || 'Efectivo VES',
-      BOVEDA: config.etiquetaBoveda || 'Bóveda',
-    }),
-    [config.etiquetaUsd, config.etiquetaVes, config.etiquetaBoveda]
+  const reorderCasillas = useCallback(async (orderedIds: string[]): Promise<void> => {
+    await cashService.reorderCasillas(orderedIds);
+    const list = await cashService.getCasillas(true);
+    setCasillas(list);
+  }, []);
+
+  const activeCasillas = useMemo(
+    () => casillas.filter((c) => c.activa).sort((a, b) => a.orden - b.orden),
+    [casillas]
+  );
+
+  const getCasillaById = useCallback(
+    (id?: string) => (id ? casillas.find((c) => c.id === id) : undefined),
+    [casillas]
+  );
+
+  const getCurrencyByCode = useCallback(
+    (code?: string) =>
+      code ? currencies.find((m) => m.codigo.toUpperCase() === code.toUpperCase()) : undefined,
+    [currencies]
   );
 
   const value = useMemo<SystemConfigContextValue>(
     () => ({
       config,
+      casillas,
+      activeCasillas,
+      currencies,
       loadingConfig,
       refreshConfig,
       updateConfig,
-      getMethodLabel,
-      getMethodLabelsMap,
+      upsertCurrency,
+      createCasilla,
+      updateCasilla,
+      reorderCasillas,
+      getCasillaById,
+      getCurrencyByCode,
     }),
-    [config, loadingConfig, refreshConfig, updateConfig, getMethodLabel, getMethodLabelsMap]
+    [
+      config,
+      casillas,
+      activeCasillas,
+      currencies,
+      loadingConfig,
+      refreshConfig,
+      updateConfig,
+      upsertCurrency,
+      createCasilla,
+      updateCasilla,
+      reorderCasillas,
+      getCasillaById,
+      getCurrencyByCode,
+    ]
   );
 
   return (
@@ -103,48 +171,81 @@ export function SystemConfigProvider({ children }: { children: ReactNode }) {
   );
 }
 
+interface OverrideSystemConfigProviderProps {
+  config: SystemConfig;
+  casillas: Casilla[];
+  currencies: CurrencyRate[];
+  simulatedRole?: 'ADMIN' | 'OPERADOR';
+  onUpdateConfig: (patch: SystemConfigPatch) => Promise<SystemConfig>;
+  onUpsertCurrency: (input: UpsertCurrencyInput) => Promise<CurrencyRate>;
+  onCreateCasilla: (input: CreateCasillaInput) => Promise<Casilla>;
+  onUpdateCasilla: (id: string, patch: UpdateCasillaInput) => Promise<Casilla>;
+  onReorderCasillas: (orderedIds: string[]) => Promise<void>;
+  onRefresh: () => Promise<void>;
+  children: ReactNode;
+}
+
 export function OverrideSystemConfigProvider({
   config,
+  casillas,
+  currencies,
   simulatedRole,
-  onUpdate,
+  onUpdateConfig,
+  onUpsertCurrency,
+  onCreateCasilla,
+  onUpdateCasilla,
+  onReorderCasillas,
+  onRefresh,
   children,
-}: {
-  config: SystemConfig;
-  simulatedRole?: 'ADMIN' | 'OPERADOR';
-  onUpdate: (patch: SystemConfigPatch) => Promise<SystemConfig>;
-  children: ReactNode;
-}) {
-  const getMethodLabel = useCallback(
-    (method: PaymentMethod): string => {
-      if (method === 'EFECTIVO_USD') return config.etiquetaUsd || 'Efectivo USD';
-      if (method === 'EFECTIVO_VES') return config.etiquetaVes || 'Efectivo VES';
-      return config.etiquetaBoveda || 'Bóveda';
-    },
-    [config.etiquetaUsd, config.etiquetaVes, config.etiquetaBoveda]
+}: OverrideSystemConfigProviderProps) {
+  const activeCasillas = useMemo(
+    () => casillas.filter((c) => c.activa).sort((a, b) => a.orden - b.orden),
+    [casillas]
   );
 
-  const getMethodLabelsMap = useCallback(
-    (): Record<PaymentMethod, string> => ({
-      EFECTIVO_USD: config.etiquetaUsd || 'Efectivo USD',
-      EFECTIVO_VES: config.etiquetaVes || 'Efectivo VES',
-      BOVEDA: config.etiquetaBoveda || 'Bóveda',
-    }),
-    [config.etiquetaUsd, config.etiquetaVes, config.etiquetaBoveda]
+  const getCasillaById = useCallback(
+    (id?: string) => (id ? casillas.find((c) => c.id === id) : undefined),
+    [casillas]
   );
 
-  const refreshConfig = useCallback(async () => {}, []);
+  const getCurrencyByCode = useCallback(
+    (code?: string) =>
+      code ? currencies.find((m) => m.codigo.toUpperCase() === code.toUpperCase()) : undefined,
+    [currencies]
+  );
 
   const value = useMemo<SystemConfigContextValue>(
     () => ({
       config,
+      casillas,
+      activeCasillas,
+      currencies,
       loadingConfig: false,
       simulatedRole,
-      refreshConfig,
-      updateConfig: onUpdate,
-      getMethodLabel,
-      getMethodLabelsMap,
+      refreshConfig: onRefresh,
+      updateConfig: onUpdateConfig,
+      upsertCurrency: onUpsertCurrency,
+      createCasilla: onCreateCasilla,
+      updateCasilla: onUpdateCasilla,
+      reorderCasillas: onReorderCasillas,
+      getCasillaById,
+      getCurrencyByCode,
     }),
-    [config, simulatedRole, refreshConfig, onUpdate, getMethodLabel, getMethodLabelsMap]
+    [
+      config,
+      casillas,
+      activeCasillas,
+      currencies,
+      simulatedRole,
+      onRefresh,
+      onUpdateConfig,
+      onUpsertCurrency,
+      onCreateCasilla,
+      onUpdateCasilla,
+      onReorderCasillas,
+      getCasillaById,
+      getCurrencyByCode,
+    ]
   );
 
   return (

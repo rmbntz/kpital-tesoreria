@@ -18,15 +18,21 @@ import type {
   CashFlowFilters,
   CashMovement,
   CashSummary,
+  Casilla,
   Category,
   CreateArqueoInput,
+  CreateCasillaInput,
   CreateMovementInput,
   CreateTransferInput,
+  CurrencyRate,
   MovementFilters,
   MovementType,
   SystemConfig,
   SystemConfigPatch,
+  UpdateCasillaInput,
+  UpsertCurrencyInput,
 } from '../../types/cash';
+import { fetchOfficialBcvRate } from '../../utils/bcvRate';
 import { ArqueoReceiptModal } from '../arqueo/ArqueoReceiptModal';
 import { CategoryManagerModal } from '../movements/CategoryManagerModal';
 import { MovementDetailModal } from '../movements/MovementDetailModal';
@@ -45,7 +51,7 @@ type SimulatedRole = 'ADMIN' | 'OPERADOR';
 const DEFAULT_FILTERS: MovementFilters = {
   search: '',
   type: 'TODOS',
-  method: 'TODOS',
+  casillaId: 'TODAS',
   categoryId: 'TODAS',
   status: 'TODOS',
 };
@@ -72,6 +78,8 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [arqueos, setArqueos] = useState<ArqueoRecord[]>([]);
   const [sandboxConfig, setSandboxConfig] = useState<SystemConfig | null>(null);
+  const [casillas, setCasillas] = useState<Casilla[]>([]);
+  const [currencies, setCurrencies] = useState<CurrencyRate[]>([]);
   const [filters, setFilters] = useState<MovementFilters>(DEFAULT_FILTERS);
   const [reportsInitialTab, setReportsInitialTab] = useState<'flujo' | 'arqueos'>('flujo');
 
@@ -88,7 +96,7 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
   const isSimAdmin = simulatedRole === 'ADMIN';
 
   const refresh = useCallback(async (currentFilters: MovementFilters = filters) => {
-    const [nextSummary, nextRecent, nextMovs, nextCats, nextArqueos, nextConfig] =
+    const [nextSummary, nextRecent, nextMovs, nextCats, nextArqueos, nextConfig, nextCas, nextCur] =
       await Promise.all([
         sandboxCashService.getSummary(),
         sandboxCashService.getRecentMovements(10),
@@ -96,6 +104,8 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
         sandboxCashService.getCategories(),
         sandboxCashService.getArqueos(),
         sandboxCashService.getSystemConfig(),
+        sandboxCashService.getCasillas(true),
+        sandboxCashService.getCurrencies(),
       ]);
     setSummary(nextSummary);
     setRecent(nextRecent);
@@ -103,6 +113,8 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
     setCategories(nextCats);
     setArqueos(nextArqueos);
     setSandboxConfig(nextConfig);
+    setCasillas(nextCas);
+    setCurrencies(nextCur);
   }, [filters]);
 
   useEffect(() => {
@@ -117,8 +129,8 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
     onNotify(
       `Vista Sandbox: ${nextRole}`,
       nextRole === 'ADMIN'
-        ? 'Ves exactamente lo mismo que el Administrador (saldos, reportes, configuración).'
-        : 'Ves exactamente lo mismo que un Operador (saldo oculto, sin anulaciones ni reportes).',
+        ? 'Ves lo mismo que el Administrador (saldos, reportes, casillas dinámicas).'
+        : 'Ves lo mismo que un Operador (saldo oculto, permisos por casilla).',
       'info'
     );
   };
@@ -127,17 +139,48 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
     await sandboxCashService.resetSeedData();
     setFilters(DEFAULT_FILTERS);
     await refresh(DEFAULT_FILTERS);
-    onNotify('Sandbox reiniciado', 'Se restauraron los datos ficticios de prueba.', 'info');
+    onNotify('Sandbox reiniciado', 'Se restauraron las casillas y movimientos ficticios (incluyendo EUR).', 'info');
   };
 
-  const handleUpdateSandboxConfig = useCallback(
-    async (patch: SystemConfigPatch): Promise<SystemConfig> => {
-      const updated = await sandboxCashService.updateSystemConfig(patch);
-      setSandboxConfig(updated);
-      return updated;
-    },
-    []
-  );
+  const handleUpdateConfig = useCallback(async (patch: SystemConfigPatch) => {
+    const updated = await sandboxCashService.updateSystemConfig(patch);
+    setSandboxConfig(updated);
+    return updated;
+  }, []);
+
+  const handleUpsertCurrency = useCallback(async (input: UpsertCurrencyInput) => {
+    const updated = await sandboxCashService.upsertCurrency(input);
+    setCurrencies(await sandboxCashService.getCurrencies());
+    return updated;
+  }, []);
+
+  const handleCreateCasilla = useCallback(async (input: CreateCasillaInput) => {
+    const created = await sandboxCashService.createCasilla(input);
+    setCasillas(await sandboxCashService.getCasillas(true));
+    return created;
+  }, []);
+
+  const handleUpdateCasilla = useCallback(async (id: string, patch: UpdateCasillaInput) => {
+    const updated = await sandboxCashService.updateCasilla(id, patch);
+    setCasillas(await sandboxCashService.getCasillas(true));
+    return updated;
+  }, []);
+
+  const handleReorderCasillas = useCallback(async (orderedIds: string[]) => {
+    await sandboxCashService.reorderCasillas(orderedIds);
+    setCasillas(await sandboxCashService.getCasillas(true));
+  }, []);
+
+  const handleSyncBcvSandbox = async () => {
+    try {
+      const bcv = await fetchOfficialBcvRate();
+      await sandboxCashService.updateExchangeRate(bcv.rate);
+      await refresh(filters);
+      onNotify('Tasa BCV consultada (Sandbox)', `Bs. ${bcv.rate.toFixed(2)} aplicada solo localmente.`, 'success');
+    } catch {
+      onNotify('No se pudo consultar BCV', 'Edita la tasa VES manualmente.', 'error');
+    }
+  };
 
   const handleCreateMovement = async (input: CreateMovementInput) => {
     await sandboxCashService.createMovement({
@@ -204,11 +247,17 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
   return (
     <OverrideSystemConfigProvider
       config={sandboxConfig}
+      casillas={casillas}
+      currencies={currencies}
       simulatedRole={simulatedRole}
-      onUpdate={handleUpdateSandboxConfig}
+      onUpdateConfig={handleUpdateConfig}
+      onUpsertCurrency={handleUpsertCurrency}
+      onCreateCasilla={handleCreateCasilla}
+      onUpdateCasilla={handleUpdateCasilla}
+      onReorderCasillas={handleReorderCasillas}
+      onRefresh={() => refresh(filters)}
     >
       <div className="space-y-5">
-        {/* Warning Banner + Role Switcher (ADMIN / OPERADOR) */}
         <div className="flex flex-col gap-3 rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 via-purple-50 to-amber-50 px-4 py-3.5 shadow-xs lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-purple-600 text-white">
@@ -216,7 +265,7 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
             </div>
             <div className="min-w-0">
               <p className="text-xs font-extrabold tracking-wide text-purple-900 sm:text-sm">
-                MODO SANDBOX TÉCNICO — Sin impacto real ni alertas Telegram
+                MODO SANDBOX TÉCNICO — Casillas Dinámicas (sin impacto real)
               </p>
               <p className="text-[11px] text-purple-700">
                 Simulando: <strong>{sandboxConfig.nombreNegocio}</strong> · {sandboxConfig.subtituloNegocio}
@@ -225,15 +274,12 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Realistic Role Switcher */}
             <div className="inline-flex rounded-xl border border-purple-200 bg-white p-1">
               <button
                 type="button"
                 onClick={() => handleSwitchRole('ADMIN')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                  isSimAdmin
-                    ? 'bg-[#00B19D] text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100'
+                  isSimAdmin ? 'bg-[#00B19D] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 <Shield className="h-3.5 w-3.5" />
@@ -243,9 +289,7 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
                 type="button"
                 onClick={() => handleSwitchRole('OPERADOR')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                  !isSimAdmin
-                    ? 'bg-slate-800 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100'
+                  !isSimAdmin ? 'bg-slate-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 <UserCheck className="h-3.5 w-3.5" />
@@ -256,7 +300,7 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
             <button
               type="button"
               onClick={() => void handleReset()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-bold text-purple-700 transition-colors hover:bg-purple-50"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-bold text-purple-700 hover:bg-purple-50"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Reiniciar
@@ -264,7 +308,6 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
           </div>
         </div>
 
-        {/* Full-app realistic navigation tabs */}
         <div className="flex flex-wrap gap-1 rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-xs">
           {visibleTabs.map((item) => {
             const Icon = item.icon;
@@ -275,9 +318,7 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
                 type="button"
                 onClick={() => setTab(item.id)}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all ${
-                  active
-                    ? 'bg-[#E6F7F5] text-[#008575]'
-                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  active ? 'bg-[#E6F7F5] text-[#008575]' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
                 }`}
               >
                 <Icon className="h-4 w-4" />
@@ -316,9 +357,7 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
             onQuickCreate={(type) => setMovementModal({ open: true, type })}
             onOpenTransfer={() => setTransferOpen(true)}
             onSelectMovement={setSelectedMovement}
-            onPreviewReceipt={() =>
-              onNotify('Sandbox', 'No se suben archivos reales al Storage.', 'info')
-            }
+            onPreviewReceipt={() => onNotify('Sandbox', 'No se suben archivos reales al Storage.', 'info')}
             onRequestVoid={setMovementToVoid}
             onOpenCategoryManager={() => setCategoryManagerOpen(true)}
           />
@@ -355,19 +394,16 @@ export function TecnicoSandboxView({ onNotify }: TecnicoSandboxViewProps) {
           <ConfiguracionView
             alertSettings={DISABLED_SANDBOX_ALERTS}
             categoriesCount={categories.length}
+            onSyncBcvRate={handleSyncBcvSandbox}
             onOpenCategoryManager={() => setCategoryManagerOpen(true)}
             onOpenTelegramModal={() =>
-              onNotify(
-                'Telegram desactivado en Sandbox',
-                'El Modo Sandbox nunca envía alertas reales a Telegram.',
-                'info'
-              )
+              onNotify('Telegram desactivado en Sandbox', 'El Modo Sandbox nunca envía alertas reales.', 'info')
             }
+            onAfterCatalogChange={() => refresh(filters)}
             onNotify={onNotify}
           />
         )}
 
-        {/* Reused real modals wired exclusively to sandboxCashService */}
         <MovementModal
           open={movementModal.open}
           initialType={movementModal.type}

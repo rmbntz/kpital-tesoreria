@@ -19,10 +19,10 @@ type TelegramEventType =
   | 'ARQUEO'
   | 'TEST_TECNICO';
 
-interface MethodSummary {
-  method: string;
-  label?: string;
-  currency: 'USD' | 'VES';
+interface ArqueoItemSummary {
+  casilla_nombre: string;
+  simbolo: string;
+  moneda_codigo: string;
   expected: number;
   counted: number;
   difference: number;
@@ -35,9 +35,9 @@ interface MovimientoPayload {
   direccion: 'ENTRADA' | 'SALIDA';
   folio?: string;
   monto: number;
-  moneda: 'USD' | 'VES';
-  metodo: string;
-  metodo_label?: string;
+  moneda_codigo: string;
+  simbolo?: string;
+  casilla_nombre: string;
   categoria: string;
   tercero: string;
   nota?: string;
@@ -48,13 +48,13 @@ interface TrasladoPayload {
   tipo: 'TRASLADO';
   referencia?: string;
   monto_origen: number;
-  moneda_origen: 'USD' | 'VES';
-  metodo_origen: string;
-  metodo_origen_label?: string;
+  moneda_origen: string;
+  simbolo_origen?: string;
+  casilla_origen_nombre: string;
   monto_destino: number;
-  moneda_destino: 'USD' | 'VES';
-  metodo_destino: string;
-  metodo_destino_label?: string;
+  moneda_destino: string;
+  simbolo_destino?: string;
+  casilla_destino_nombre: string;
   tasa?: number;
   nota?: string;
   responsable: string;
@@ -65,9 +65,9 @@ interface AnulacionPayload {
   codigo_movimiento: string;
   direccion?: 'ENTRADA' | 'SALIDA';
   monto: number;
-  moneda: 'USD' | 'VES';
-  metodo?: string;
-  metodo_label?: string;
+  moneda_codigo: string;
+  simbolo?: string;
+  casilla_nombre?: string;
   motivo: string;
   administrador: string;
 }
@@ -81,7 +81,7 @@ interface ArqueoPayload {
   total_contado_usd: number;
   diferencia_usd: number;
   ajustes_count?: number;
-  resumen_metodos?: MethodSummary[];
+  resumen_casillas?: ArqueoItemSummary[];
 }
 
 interface TestTecnicoPayload {
@@ -105,25 +105,19 @@ function escapeHtml(value: unknown): string {
     .replaceAll('"', '&quot;');
 }
 
-function fmt(amount: number, currency: 'USD' | 'VES'): string {
+function fmt(amount: number, currencyCode: string, customSymbol?: string): string {
   const num = Number(amount || 0).toFixed(2);
-  return currency === 'VES' ? `Bs. ${num}` : `$${num}`;
-}
-
-function methodLabel(method: string, customLabel?: string): string {
-  if (customLabel && customLabel.trim().length > 0) {
-    return customLabel.trim();
-  }
-  switch (method) {
-    case 'EFECTIVO_USD':
-      return 'Efectivo USD';
-    case 'EFECTIVO_VES':
-      return 'Efectivo VES';
-    case 'BOVEDA':
-      return 'Bóveda';
-    default:
-      return method;
-  }
+  const symbol =
+    customSymbol ||
+    (currencyCode === 'VES'
+      ? 'Bs.'
+      : currencyCode === 'EUR'
+      ? '€'
+      : currencyCode === 'COP'
+      ? 'COP $'
+      : '$');
+  const needsSpace = symbol.length > 1 && !symbol.endsWith(' ');
+  return `${symbol}${needsSpace ? ' ' : ''}${num}`;
 }
 
 function arqueoStatusLabel(estado: ArqueoPayload['estado']): string {
@@ -149,7 +143,7 @@ function buildMessage(payload: TelegramAlertPayload): string {
       const folioText = payload.folio ? ` · <code>${escapeHtml(payload.folio)}</code>` : '';
       const lines = [
         `${header}${folioText}`,
-        `<b>Monto:</b> ${escapeHtml(fmt(payload.monto, payload.moneda))} (${escapeHtml(methodLabel(payload.metodo, payload.metodo_label))})`,
+        `<b>Monto:</b> ${escapeHtml(fmt(payload.monto, payload.moneda_codigo, payload.simbolo))} (${escapeHtml(payload.casilla_nombre)})`,
         `<b>Categoría:</b> ${escapeHtml(payload.categoria)}`,
         `<b>Tercero:</b> ${escapeHtml(payload.tercero)}`,
       ];
@@ -164,10 +158,12 @@ function buildMessage(payload: TelegramAlertPayload): string {
       const refText = payload.referencia ? ` · <code>${escapeHtml(payload.referencia)}</code>` : '';
       const lines = [
         `⇄ <b>CANJE / TRASLADO</b>${refText}`,
-        `${escapeHtml(fmt(payload.monto_origen, payload.moneda_origen))} (${escapeHtml(methodLabel(payload.metodo_origen, payload.metodo_origen_label))}) → ${escapeHtml(fmt(payload.monto_destino, payload.moneda_destino))} (${escapeHtml(methodLabel(payload.metodo_destino, payload.metodo_destino_label))})`,
+        `${escapeHtml(fmt(payload.monto_origen, payload.moneda_origen, payload.simbolo_origen))} (${escapeHtml(payload.casilla_origen_nombre)}) → ${escapeHtml(fmt(payload.monto_destino, payload.moneda_destino, payload.simbolo_destino))} (${escapeHtml(payload.casilla_destino_nombre)})`,
       ];
       if (payload.moneda_origen !== payload.moneda_destino && payload.tasa && payload.tasa > 0) {
-        lines.push(`<b>Tasa aplicada:</b> Bs. ${Number(payload.tasa).toFixed(2)} / USD`);
+        lines.push(
+          `<b>Tasa aplicada:</b> ${Number(payload.tasa).toFixed(4)} (${escapeHtml(payload.moneda_destino)}/${escapeHtml(payload.moneda_origen)})`
+        );
       }
       if (payload.nota && payload.nota.trim().length > 0) {
         lines.push(`<b>Nota:</b> ${escapeHtml(payload.nota.trim())}`);
@@ -180,11 +176,11 @@ function buildMessage(payload: TelegramAlertPayload): string {
       const dirLabel = payload.direccion
         ? ` (${payload.direccion === 'ENTRADA' ? 'Entrada' : 'Salida'})`
         : '';
-      const methodText = payload.metodo ? ` · ${escapeHtml(methodLabel(payload.metodo, payload.metodo_label))}` : '';
+      const casillaText = payload.casilla_nombre ? ` · ${escapeHtml(payload.casilla_nombre)}` : '';
       const lines = [
         `⚠️ <b>MOVIMIENTO ANULADO</b>`,
         `<b>Código:</b> <code>${escapeHtml(payload.codigo_movimiento)}</code>${escapeHtml(dirLabel)}`,
-        `<b>Monto original:</b> ${escapeHtml(fmt(payload.monto, payload.moneda))}${methodText}`,
+        `<b>Monto original:</b> ${escapeHtml(fmt(payload.monto, payload.moneda_codigo, payload.simbolo))}${casillaText}`,
         `<b>Motivo:</b> ${escapeHtml(payload.motivo)}`,
         `<b>Anulado por:</b> ${escapeHtml(payload.administrador)}`,
       ];
@@ -198,21 +194,21 @@ function buildMessage(payload: TelegramAlertPayload): string {
         `⚖️ <b>ARQUEO CERRADO</b> · <code>${escapeHtml(payload.codigo_arqueo)}</code>`,
         `<b>Estado:</b> ${arqueoStatusLabel(payload.estado)}`,
         `<b>Responsable:</b> ${escapeHtml(payload.responsable)}`,
-        `<b>Esperado (USD eq.):</b> ${escapeHtml(fmt(payload.total_esperado_usd, 'USD'))}`,
-        `<b>Contado (USD eq.):</b> ${escapeHtml(fmt(payload.total_contado_usd, 'USD'))}`,
-        `<b>Diferencia:</b> ${diffSign}${escapeHtml(fmt(diff, 'USD'))}`,
+        `<b>Esperado (USD eq.):</b> ${escapeHtml(fmt(payload.total_esperado_usd, 'USD', '$'))}`,
+        `<b>Contado (USD eq.):</b> ${escapeHtml(fmt(payload.total_contado_usd, 'USD', '$'))}`,
+        `<b>Diferencia:</b> ${diffSign}${escapeHtml(fmt(diff, 'USD', '$'))}`,
       ];
 
-      if (Array.isArray(payload.resumen_metodos) && payload.resumen_metodos.length > 0) {
+      if (Array.isArray(payload.resumen_casillas) && payload.resumen_casillas.length > 0) {
         lines.push('');
-        lines.push('<b>Detalle por método:</b>');
-        for (const m of payload.resumen_metodos) {
+        lines.push('<b>Detalle por casilla:</b>');
+        for (const m of payload.resumen_casillas) {
           const s = Number(m.difference) > 0 ? '+' : '';
           const adj = m.adjustmentFolio
             ? ` · Ajuste <code>${escapeHtml(m.adjustmentFolio)}</code>`
             : '';
           lines.push(
-            `• ${escapeHtml(methodLabel(m.method, m.label))}: ${escapeHtml(fmt(m.counted, m.currency))} (Dif: ${s}${escapeHtml(fmt(m.difference, m.currency))})${adj}`
+            `• ${escapeHtml(m.casilla_nombre)}: ${escapeHtml(fmt(m.counted, m.moneda_codigo, m.simbolo))} (Dif: ${s}${escapeHtml(fmt(m.difference, m.moneda_codigo, m.simbolo))})${adj}`
           );
         }
       }
@@ -304,7 +300,7 @@ serve(async (req: Request) => {
       }),
     });
 
-    const data = await res.json().catch(() => null) as {
+    const data = (await res.json().catch(() => null)) as {
       ok?: boolean;
       description?: string;
       result?: { message_id?: number };

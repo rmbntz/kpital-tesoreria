@@ -1,7 +1,7 @@
 import { AlertTriangle, Ban, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { CashMovement } from '../../types/cash';
-import { formatByMethod, formatDateTime } from '../../utils/format';
+import { formatDateTime, formatWithSymbol } from '../../utils/format';
 
 interface VoidMovementModalProps {
   movement: CashMovement | null;
@@ -90,7 +90,7 @@ export function VoidMovementModal({
                 }`}
               >
                 {movement.type === 'ENTRADA' ? '+' : '-'}
-                {formatByMethod(movement.amount, movement.method)}
+                {formatWithSymbol(movement.amount, movement.currencySymbol)}
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-500">

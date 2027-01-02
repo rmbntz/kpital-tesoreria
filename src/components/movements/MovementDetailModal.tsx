@@ -1,8 +1,8 @@
 import { Ban, Calendar, FileText, Hash, Paperclip, ShieldAlert, Tag, User, X } from 'lucide-react';
 import type { CashMovement } from '../../types/cash';
-import { formatByMethod, formatCurrency, formatDateTime, formatExchangeRate, toUsdEquivalent } from '../../utils/format';
+import { formatCurrency, formatDateTime, formatExchangeRate, formatWithSymbol, toUsdByRate } from '../../utils/format';
 import { parseReceiptPaths } from '../../utils/receiptPaths';
-import { MethodBadge, OriginBadge, StatusBadge, TypeBadge } from '../ui/Badge';
+import { CasillaBadge, OriginBadge, StatusBadge, TypeBadge } from '../ui/Badge';
 
 interface MovementDetailModalProps {
   movement: CashMovement | null;
@@ -54,7 +54,11 @@ export function MovementDetailModal({
           <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-center">
             <div className="flex items-center justify-center gap-2 mb-2">
               <TypeBadge type={movement.type} />
-              <MethodBadge method={movement.method} />
+              <CasillaBadge
+              label={movement.casillaNombre}
+              icon={movement.casillaIcono}
+              color={movement.casillaColor}
+            />
             </div>
             <p
               className={`text-3xl font-extrabold tracking-tight tabular-nums ${
@@ -66,16 +70,16 @@ export function MovementDetailModal({
               }`}
             >
               {isIn ? '+' : '-'}
-              {formatByMethod(movement.amount, movement.method)}
+              {formatWithSymbol(movement.amount, movement.currencySymbol)}
             </p>
-            {movement.currency === 'VES' && (
+            {movement.currencyCode.toUpperCase() !== 'USD' && (
               <p className="mt-1 text-xs text-slate-500 tabular-nums">
                 Equivalente al registro:{' '}
                 {formatCurrency(
-                  toUsdEquivalent(movement.amount, 'VES', movement.exchangeRateAtEntry),
+                  toUsdByRate(movement.amount, movement.currencyCode, movement.exchangeRateAtEntry),
                   'USD'
                 )}{' '}
-                (tasa Bs. {formatExchangeRate(movement.exchangeRateAtEntry)})
+                (tasa {formatExchangeRate(movement.exchangeRateAtEntry, 4)})
               </p>
             )}
           </div>

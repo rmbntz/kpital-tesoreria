@@ -20,21 +20,17 @@ import type {
   MovementFilters,
   MovementStatus,
   MovementType,
-  PaymentMethod,
 } from '../../types/cash';
 import {
-  PAYMENT_METHODS_ORDER,
-} from '../../types/cash';
-import {
-  formatByMethod,
   formatCurrency,
   formatShortDate,
+  formatWithSymbol,
   getLocalDateInputValue,
-  toUsdEquivalent,
+  toUsdByRate,
 } from '../../utils/format';
 import { exportMovementsToExcel, exportMovementsToPdf } from '../../utils/export';
 import { parseReceiptPaths } from '../../utils/receiptPaths';
-import { MethodBadge, OriginBadge, StatusBadge, TypeBadge } from '../ui/Badge';
+import { CasillaBadge, OriginBadge, StatusBadge, TypeBadge } from '../ui/Badge';
 import { EmptyState } from '../ui/EmptyState';
 
 interface MovementsViewProps {
@@ -70,13 +66,13 @@ export function MovementsView({
   onRequestVoid,
   onOpenCategoryManager,
 }: MovementsViewProps) {
-  const { getMethodLabel, getMethodLabelsMap } = useSystemConfig();
+  const { activeCasillas, getCurrencyByCode } = useSystemConfig();
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
 
   const hasActiveFilters = Boolean(
     filters.search?.trim() ||
       (filters.type && filters.type !== 'TODOS') ||
-      (filters.method && filters.method !== 'TODOS') ||
+      (filters.casillaId && filters.casillaId !== 'TODAS') ||
       (filters.categoryId && filters.categoryId !== 'TODAS') ||
       (filters.status && filters.status !== 'TODOS') ||
       filters.dateFrom ||
@@ -87,7 +83,7 @@ export function MovementsView({
     onChangeFilters({
       search: '',
       type: 'TODOS',
-      method: 'TODOS',
+      casillaId: 'TODAS',
       categoryId: 'TODAS',
       status: 'TODOS',
       dateFrom: '',
@@ -124,7 +120,8 @@ export function MovementsView({
         continue;
       }
       activeCount += 1;
-      const usd = toUsdEquivalent(m.amount, m.currency, exchangeRate);
+      const rate = m.currencyCode === 'VES' ? exchangeRate : getCurrencyByCode(m.currencyCode)?.tasaPorUsd ?? m.exchangeRateAtEntry ?? 1;
+      const usd = toUsdByRate(m.amount, m.currencyCode, rate);
       if (m.type === 'ENTRADA') inflowsUsd += usd;
       else outflowsUsd += usd;
     }
@@ -186,7 +183,7 @@ export function MovementsView({
           <button
             type="button"
             disabled={movements.length === 0}
-            onClick={() => exportMovementsToExcel(movements, 'movimientos', getMethodLabelsMap())}
+            onClick={() => exportMovementsToExcel(movements, 'movimientos')}
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
             title="Exportar a Excel (.xlsx)"
           >
@@ -197,7 +194,7 @@ export function MovementsView({
           <button
             type="button"
             disabled={movements.length === 0}
-            onClick={() => exportMovementsToPdf(movements, companyName, getMethodLabelsMap())}
+            onClick={() => exportMovementsToPdf(movements, companyName)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
             title="Exportar a PDF"
           >
@@ -316,22 +313,22 @@ export function MovementsView({
 
           <div>
             <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              Método
+              Casilla
             </label>
             <select
-              value={filters.method ?? 'TODOS'}
+              value={filters.casillaId ?? 'TODAS'}
               onChange={(e) =>
                 onChangeFilters({
                   ...filters,
-                  method: e.target.value as PaymentMethod | 'TODOS',
+                  casillaId: e.target.value,
                 })
               }
               className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#00B19D] focus:outline-none"
             >
-              <option value="TODOS">Todos</option>
-              {PAYMENT_METHODS_ORDER.map((code) => (
-                <option key={code} value={code}>
-                  {getMethodLabel(code)}
+              <option value="TODAS">Todas</option>
+              {activeCasillas.map((cas) => (
+                <option key={cas.id} value={cas.id}>
+                  {cas.nombre} ({cas.monedaCodigo})
                 </option>
               ))}
             </select>
@@ -500,7 +497,11 @@ export function MovementsView({
                       </td>
 
                       <td className="px-4 py-3.5">
-                        <MethodBadge method={m.method} />
+                        <CasillaBadge
+                          label={m.casillaNombre}
+                          icon={m.casillaIcono}
+                          color={m.casillaColor}
+                        />
                       </td>
 
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
@@ -514,7 +515,7 @@ export function MovementsView({
                           }`}
                         >
                           {isIn ? '+' : '-'}
-                          {formatByMethod(m.amount, m.method)}
+                          {formatWithSymbol(m.amount, m.currencySymbol)}
                         </span>
                       </td>
 
