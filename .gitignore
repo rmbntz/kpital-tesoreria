@@ -12,3 +12,9 @@ dist-ssr
 *.log
 *.tsbuildinfo
 .DS_Store
+
+# Supabase CLI & local helper scripts (no subir al repo público)
+supabase/.temp/
+supabase/dump_remoto_schema.sql
+supabase/reset_for_production.sql
+supabase/seed_demo_500.sql
