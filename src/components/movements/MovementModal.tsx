@@ -17,9 +17,12 @@ import { useSystemConfig } from '../../context/SystemConfigContext';
 import { cashService } from '../../services/cashService';
 import type { Category, CreateMovementInput, MovementType } from '../../types/cash';
 import { getCasillaColorStyle, getCasillaIcon } from '../../utils/casillaStyle';
-import { formatCurrency, toUsdByRate } from '../../utils/format';
+import { formatCurrency, formatWithSymbol, toUsdByRate } from '../../utils/format';
+import { handleFormEnterAsTab } from '../../utils/enterAsTab';
 import { prepareReceiptAttachment } from '../../utils/imageCompression';
 import { serializeReceiptPaths } from '../../utils/receiptPaths';
+import { ConfirmOperationModal } from '../ui/ConfirmOperationModal';
+import { CasillaBadge, TypeBadge } from '../ui/Badge';
 
 interface MovementModalProps {
   open: boolean;
@@ -62,6 +65,7 @@ export function MovementModal({
   const [note, setNote] = useState('');
   const [pendingReceipts, setPendingReceipts] = useState<PendingReceipt[]>([]);
   const [showPickerMenu, setShowPickerMenu] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -91,6 +95,7 @@ export function MovementModal({
         return [];
       });
       setShowPickerMenu(false);
+      setConfirmOpen(false);
       setError(null);
 
       const defaultCat =
@@ -170,7 +175,7 @@ export function MovementModal({
     });
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -195,6 +200,12 @@ export function MovementModal({
       return;
     }
 
+    setConfirmOpen(true);
+  };
+
+  const executeSubmit = async () => {
+    if (!selectedCasilla) return;
+    setError(null);
     setSubmitting(true);
     try {
       let receiptPath: string | undefined;
@@ -223,8 +234,10 @@ export function MovementModal({
         note: note.trim(),
         receiptPath,
       });
+      setConfirmOpen(false);
       onClose();
     } catch (err) {
+      setConfirmOpen(false);
       setError(err instanceof Error ? err.message : 'No se pudo guardar el movimiento.');
     } finally {
       setSubmitting(false);
@@ -267,7 +280,11 @@ export function MovementModal({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="overflow-y-auto px-6 py-5 space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={handleFormEnterAsTab}
+          className="overflow-y-auto px-6 py-5 space-y-4"
+        >
           {/* Type switch */}
           <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F8FAFC] p-1 border border-[#E2E8F0]">
             <button
@@ -524,6 +541,69 @@ export function MovementModal({
           </div>
         </form>
       </div>
+
+      <ConfirmOperationModal
+        open={confirmOpen}
+        title={isIn ? 'Confirmar registro de Entrada' : 'Confirmar registro de Salida'}
+        tone={isIn ? 'emerald' : 'rose'}
+        isSubmitting={submitting}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={executeSubmit}
+      >
+        <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2.5">
+          <TypeBadge type={type} />
+          {selectedCasilla && (
+            <CasillaBadge
+              label={selectedCasilla.nombre}
+              icon={selectedCasilla.icono}
+              color={selectedCasilla.color}
+            />
+          )}
+        </div>
+
+        <div className="py-1 text-center">
+          <p className={`text-2xl font-extrabold tabular-nums ${isIn ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+            {isIn ? '+' : '-'}
+            {formatWithSymbol(parsedAmount || 0, currencySymbol)}
+          </p>
+          {usdPreview !== null && (
+            <p className="mt-0.5 text-[11px] font-medium text-slate-500 tabular-nums">
+              ≈ {formatCurrency(usdPreview, 'USD')} eq.
+            </p>
+          )}
+        </div>
+
+        <div className="space-y-1.5 border-t border-[#E2E8F0] pt-2.5">
+          <div className="flex justify-between gap-2">
+            <span className="text-slate-500">Categoría</span>
+            <strong className="text-slate-900">
+              {activeCategories.find((c) => c.id === categoryId)?.name ?? '—'}
+            </strong>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-slate-500">{isIn ? 'Entrega' : 'Recibe'}</span>
+            <strong className="truncate text-slate-900">{thirdParty.trim()}</strong>
+          </div>
+          {reference.trim() && (
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Referencia</span>
+              <strong className="text-slate-900">{reference.trim()}</strong>
+            </div>
+          )}
+          {note.trim() && (
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Nota</span>
+              <span className="text-right font-medium text-slate-700">{note.trim()}</span>
+            </div>
+          )}
+          {pendingReceipts.length > 0 && (
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Comprobantes</span>
+              <strong className="text-[#008575]">{pendingReceipts.length} adjunto(s)</strong>
+            </div>
+          )}
+        </div>
+      </ConfirmOperationModal>
     </div>
   );
 }

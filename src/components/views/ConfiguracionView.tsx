@@ -32,7 +32,9 @@ import {
   getCasillaColorStyle,
   getCasillaIcon,
 } from '../../utils/casillaStyle';
+import { handleFormEnterAsTab } from '../../utils/enterAsTab';
 import { formatExchangeRate, round4 } from '../../utils/format';
+import { ConfirmOperationModal } from '../ui/ConfirmOperationModal';
 
 interface ConfiguracionViewProps {
   alertSettings: AlertSettings;
@@ -126,6 +128,15 @@ export function ConfiguracionView({
   const [newCurRate, setNewCurRate] = useState('');
   const [savingNewCur, setSavingNewCur] = useState(false);
 
+  // Double-verification state for configuration actions
+  const [pendingConfirm, setPendingConfirm] = useState<
+    | { kind: 'identity' }
+    | { kind: 'casilla' }
+    | { kind: 'rate'; code: string; parsed: number }
+    | { kind: 'newCurrency'; code: string; nombre: string; simbolo: string; rate: number }
+    | null
+  >(null);
+
   useEffect(() => {
     setNombreNegocio(config.nombreNegocio);
     setSubtituloNegocio(config.subtituloNegocio);
@@ -141,23 +152,29 @@ export function ConfiguracionView({
     if (onAfterCatalogChange) await onAfterCatalogChange();
   };
 
-  // Identity save
-  const handleSaveIdentity = async (e: React.FormEvent) => {
+  // Identity save (with double verification)
+  const handleSaveIdentity = (e: React.FormEvent) => {
     e.preventDefault();
     if (!nombreNegocio.trim()) {
       onNotify('Nombre requerido', 'El nombre del negocio no puede estar vacío.', 'error');
       return;
     }
+    setPendingConfirm({ kind: 'identity' });
+  };
+
+  const executeSaveIdentity = async () => {
     setSavingIdentity(true);
     try {
       await updateConfig({
         nombreNegocio: nombreNegocio.trim(),
         subtituloNegocio: subtituloNegocio.trim() || 'Tesorería de Caja Única',
       });
+      setPendingConfirm(null);
       setSavedFeedback(true);
       onNotify('Identidad actualizada', 'Los cambios ya se reflejan en toda la app.', 'success');
       window.setTimeout(() => setSavedFeedback(false), 2000);
     } catch (err) {
+      setPendingConfirm(null);
       onNotify('Error al guardar', err instanceof Error ? err.message : 'Intenta nuevamente.', 'error');
     } finally {
       setSavingIdentity(false);
@@ -189,12 +206,16 @@ export function ConfiguracionView({
     setCasillaModalOpen(true);
   };
 
-  const handleSaveCasilla = async (e: React.FormEvent) => {
+  const handleSaveCasilla = (e: React.FormEvent) => {
     e.preventDefault();
     if (cNombre.trim().length < 2) {
       onNotify('Nombre inválido', 'Escribe al menos 2 caracteres para la casilla.', 'error');
       return;
     }
+    setPendingConfirm({ kind: 'casilla' });
+  };
+
+  const executeSaveCasilla = async () => {
     setSavingCasilla(true);
     try {
       if (editingCasilla) {
@@ -220,9 +241,11 @@ export function ConfiguracionView({
         });
         onNotify('Casilla creada', `"${cNombre.trim()}" ya está disponible.`, 'success');
       }
+      setPendingConfirm(null);
       setCasillaModalOpen(false);
       await notifyAfterChange();
     } catch (err) {
+      setPendingConfirm(null);
       onNotify('Error en casilla', err instanceof Error ? err.message : 'No se pudo guardar.', 'error');
     } finally {
       setSavingCasilla(false);
@@ -257,13 +280,17 @@ export function ConfiguracionView({
     }
   };
 
-  // Currency rates
-  const handleSaveRate = async (code: string) => {
+  // Currency rates (with double verification)
+  const handleSaveRate = (code: string) => {
     const parsed = Number((rateDrafts[code] ?? '').replace(',', '.'));
     if (!Number.isFinite(parsed) || parsed <= 0) {
       onNotify('Tasa inválida', 'Ingresa un número positivo.', 'error');
       return;
     }
+    setPendingConfirm({ kind: 'rate', code, parsed });
+  };
+
+  const executeSaveRate = async (code: string, parsed: number) => {
     const existing = currencies.find((c) => c.codigo === code);
     if (!existing) return;
     setSavingRateCode(code);
@@ -275,9 +302,11 @@ export function ConfiguracionView({
         tasaPorUsd: round4(parsed),
         esAutomaticaBcv: existing.esAutomaticaBcv,
       });
+      setPendingConfirm(null);
       onNotify('Tasa actualizada', `1 USD = ${formatExchangeRate(parsed, 4)} ${existing.simbolo}`, 'success');
       await notifyAfterChange();
     } catch (err) {
+      setPendingConfirm(null);
       onNotify('Error al guardar tasa', err instanceof Error ? err.message : 'Intenta de nuevo.', 'error');
     } finally {
       setSavingRateCode(null);
@@ -294,7 +323,7 @@ export function ConfiguracionView({
     }
   };
 
-  const handleCreateCurrency = async (e: React.FormEvent) => {
+  const handleCreateCurrency = (e: React.FormEvent) => {
     e.preventDefault();
     const code = newCurCode.trim().toUpperCase();
     const rate = Number(newCurRate.replace(',', '.'));
@@ -302,22 +331,39 @@ export function ConfiguracionView({
       onNotify('Datos incompletos', 'Completa código, nombre, símbolo y tasa > 0.', 'error');
       return;
     }
+    setPendingConfirm({
+      kind: 'newCurrency',
+      code,
+      nombre: newCurName.trim(),
+      simbolo: newCurSymbol.trim(),
+      rate,
+    });
+  };
+
+  const executeCreateCurrency = async (input: {
+    code: string;
+    nombre: string;
+    simbolo: string;
+    rate: number;
+  }) => {
     setSavingNewCur(true);
     try {
       await upsertCurrency({
-        codigo: code,
-        nombre: newCurName.trim(),
-        simbolo: newCurSymbol.trim(),
-        tasaPorUsd: round4(rate),
+        codigo: input.code,
+        nombre: input.nombre,
+        simbolo: input.simbolo,
+        tasaPorUsd: round4(input.rate),
       });
+      setPendingConfirm(null);
       setNewCurCode('');
       setNewCurName('');
       setNewCurSymbol('');
       setNewCurRate('');
       setShowNewCurrency(false);
-      onNotify('Moneda agregada', `${code} (${newCurSymbol.trim()}) ya está disponible para casillas.`, 'success');
+      onNotify('Moneda agregada', `${input.code} (${input.simbolo}) ya está disponible para casillas.`, 'success');
       await notifyAfterChange();
     } catch (err) {
+      setPendingConfirm(null);
       onNotify('Error al agregar moneda', err instanceof Error ? err.message : 'Intenta de nuevo.', 'error');
     } finally {
       setSavingNewCur(false);
@@ -330,7 +376,8 @@ export function ConfiguracionView({
     <div className="space-y-6">
       {/* 1. Identidad del Sistema */}
       <form
-        onSubmit={(e) => void handleSaveIdentity(e)}
+        onSubmit={handleSaveIdentity}
+        onKeyDown={handleFormEnterAsTab}
         className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6"
       >
         <div className="flex items-center gap-3 border-b border-[#E2E8F0] pb-4">
@@ -547,7 +594,8 @@ export function ConfiguracionView({
 
         {showNewCurrency && (
           <form
-            onSubmit={(e) => void handleCreateCurrency(e)}
+            onSubmit={handleCreateCurrency}
+            onKeyDown={handleFormEnterAsTab}
             className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-[#99E0D7] bg-[#E6F7F5]/40 p-4 sm:grid-cols-5"
           >
             <input
@@ -617,7 +665,7 @@ export function ConfiguracionView({
                     1.0000 (Moneda base)
                   </p>
                 ) : (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5" onKeyDown={handleFormEnterAsTab}>
                     <input
                       type="text"
                       inputMode="decimal"
@@ -629,8 +677,9 @@ export function ConfiguracionView({
                     />
                     <button
                       type="button"
+                      data-primary-submit="true"
                       disabled={savingRateCode === cur.codigo}
-                      onClick={() => void handleSaveRate(cur.codigo)}
+                      onClick={() => handleSaveRate(cur.codigo)}
                       className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#00B19D] text-white hover:bg-[#009B89] disabled:opacity-60"
                       title={`Guardar tasa ${cur.codigo}`}
                     >
@@ -716,7 +765,8 @@ export function ConfiguracionView({
       {casillaModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs">
           <form
-            onSubmit={(e) => void handleSaveCasilla(e)}
+            onSubmit={handleSaveCasilla}
+            onKeyDown={handleFormEnterAsTab}
             className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-[#E2E8F0] px-6 py-4">
@@ -862,6 +912,108 @@ export function ConfiguracionView({
           </form>
         </div>
       )}
+
+      {/* Doble verificación para cambios de Configuración */}
+      <ConfirmOperationModal
+        open={pendingConfirm !== null}
+        title={
+          pendingConfirm?.kind === 'identity'
+            ? 'Confirmar cambios de Identidad'
+            : pendingConfirm?.kind === 'casilla'
+            ? editingCasilla
+              ? `Confirmar edición de "${cNombre.trim()}"`
+              : `Confirmar nueva casilla "${cNombre.trim()}"`
+            : pendingConfirm?.kind === 'rate'
+            ? `Confirmar nueva tasa ${pendingConfirm.code}`
+            : pendingConfirm?.kind === 'newCurrency'
+            ? `Confirmar nueva moneda ${pendingConfirm.code}`
+            : 'Confirmar cambios de Configuración'
+        }
+        tone="teal"
+        isSubmitting={
+          savingIdentity ||
+          savingCasilla ||
+          savingRateCode !== null ||
+          savingNewCur
+        }
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={async () => {
+          if (!pendingConfirm) return;
+          if (pendingConfirm.kind === 'identity') await executeSaveIdentity();
+          else if (pendingConfirm.kind === 'casilla') await executeSaveCasilla();
+          else if (pendingConfirm.kind === 'rate') {
+            await executeSaveRate(pendingConfirm.code, pendingConfirm.parsed);
+          } else if (pendingConfirm.kind === 'newCurrency') {
+            await executeCreateCurrency(pendingConfirm);
+          }
+        }}
+      >
+        {pendingConfirm?.kind === 'identity' && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Nombre del negocio</span>
+              <strong className="text-slate-900">{nombreNegocio.trim()}</strong>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Subtítulo</span>
+              <strong className="text-slate-900">
+                {subtituloNegocio.trim() || 'Tesorería de Caja Única'}
+              </strong>
+            </div>
+          </div>
+        )}
+
+        {pendingConfirm?.kind === 'casilla' && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Casilla</span>
+              <strong className="text-slate-900">{cNombre.trim()}</strong>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Moneda</span>
+              <strong className="text-slate-900">{cMoneda}</strong>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Arqueo diario</span>
+              <strong className="text-slate-900">{cArqueo ? 'Sí' : 'No'}</strong>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Calculadora de billetes</span>
+              <strong className="text-slate-900">{cCalc ? 'Sí' : 'No'}</strong>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Operador puede sacar</span>
+              <strong className="text-slate-900">{cOpSacar ? 'Sí' : 'No'}</strong>
+            </div>
+          </div>
+        )}
+
+        {pendingConfirm?.kind === 'rate' && (
+          <div className="flex justify-between gap-2">
+            <span className="text-slate-500">Nueva tasa referencial</span>
+            <strong className="text-slate-900 tabular-nums">
+              1 USD = {formatExchangeRate(pendingConfirm.parsed, 4)} {pendingConfirm.code}
+            </strong>
+          </div>
+        )}
+
+        {pendingConfirm?.kind === 'newCurrency' && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Moneda</span>
+              <strong className="text-slate-900">
+                {pendingConfirm.code} ({pendingConfirm.simbolo}) · {pendingConfirm.nombre}
+              </strong>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Tasa inicial</span>
+              <strong className="text-slate-900 tabular-nums">
+                1 USD = {formatExchangeRate(pendingConfirm.rate, 4)} {pendingConfirm.simbolo}
+              </strong>
+            </div>
+          </div>
+        )}
+      </ConfirmOperationModal>
     </div>
   );
 }

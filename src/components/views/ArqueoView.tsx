@@ -32,7 +32,9 @@ import {
   round2,
   toUsdByRate,
 } from '../../utils/format';
+import { handleFormEnterAsTab } from '../../utils/enterAsTab';
 import { ArqueoStatusBadge } from '../ui/Badge';
+import { ConfirmOperationModal } from '../ui/ConfirmOperationModal';
 
 interface ArqueoViewProps {
   exchangeRate: number;
@@ -394,7 +396,7 @@ export function ArqueoView({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" onKeyDown={handleFormEnterAsTab}>
       {/* Blind rule banner */}
       <section className="flex flex-col gap-3 rounded-2xl border border-[#99E0D7] bg-[#E6F7F5]/65 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
@@ -634,6 +636,7 @@ export function ArqueoView({
 
           <button
             type="button"
+            data-primary-submit="true"
             disabled={arqueableCasillas.length === 0}
             onClick={() => {
               setError(null);
@@ -653,69 +656,46 @@ export function ArqueoView({
         </div>
       )}
 
-      {confirmStep && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px] animate-fade-in"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="animate-modal-in w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                <AlertTriangle className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">¿Confirmar conteo ciego?</h3>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                  Al confirmar se revelará el saldo esperado por el sistema. Si existe faltante o sobrante, se creará automáticamente un movimiento{' '}
-                  <strong className="text-slate-700">AJUSTE_ARQUEO</strong> inmutable.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-4 space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-xs">
-              {arqueableCasillas.map((cas) => {
-                const calc = computed.byId[cas.id];
-                return (
-                  <div key={cas.id} className="flex justify-between">
-                    <span className="text-slate-500">{cas.nombre}</span>
-                    <strong className="text-slate-900 tabular-nums">
-                      {formatWithSymbol(calc?.total ?? 0, calc?.symbol ?? '$')}
-                    </strong>
-                  </div>
-                );
-              })}
-              <div className="flex justify-between border-t border-[#E2E8F0] pt-2 text-sm">
-                <span className="font-semibold text-slate-700">Total contado (USD eq.)</span>
-                <strong className="text-[#008575] tabular-nums">
-                  {formatCurrency(computed.totalUsd, 'USD')}
+      <ConfirmOperationModal
+        open={confirmStep}
+        title="Confirmar cierre de Arqueo Ciego"
+        subtitle="Al confirmar se revelará el saldo esperado por el sistema. Si hay diferencia, se creará automáticamente un movimiento AJUSTE_ARQUEO inmutable."
+        tone="amber"
+        confirmLabel="Sí, confirmar y cerrar arqueo"
+        cancelLabel="Revisar / Volver"
+        isSubmitting={submitting}
+        onCancel={() => setConfirmStep(false)}
+        onConfirm={handleConfirmClose}
+      >
+        <div className="space-y-2">
+          {arqueableCasillas.map((cas) => {
+            const calc = computed.byId[cas.id];
+            return (
+              <div key={cas.id} className="flex items-center justify-between gap-2">
+                <span className="font-medium text-slate-600">{cas.nombre}</span>
+                <strong className="text-slate-900 tabular-nums">
+                  {formatWithSymbol(calc?.total ?? 0, calc?.symbol ?? '$')}
                 </strong>
               </div>
-              <p className="text-[10px] text-slate-400">
-                Tasa ref. VES: Bs. {formatExchangeRate(exchangeRate)}
-              </p>
-            </div>
-
-            <div className="mt-5 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setConfirmStep(false)}
-                className="rounded-xl border border-[#E2E8F0] px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                Volver a revisar
-              </button>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleConfirmClose()}
-                className="rounded-xl bg-[#00B19D] px-4 py-2 text-xs font-bold text-white hover:bg-[#009B89] disabled:opacity-60"
-              >
-                {submitting ? 'Cerrando...' : 'Sí, cerrar arqueo'}
-              </button>
-            </div>
+            );
+          })}
+          <div className="flex items-center justify-between border-t border-[#E2E8F0] pt-2 text-sm">
+            <span className="font-semibold text-slate-700">Total contado (USD eq.)</span>
+            <strong className="text-[#008575] tabular-nums">
+              {formatCurrency(computed.totalUsd, 'USD')}
+            </strong>
           </div>
+          {note.trim() && (
+            <div className="flex justify-between gap-2 border-t border-[#E2E8F0] pt-2">
+              <span className="text-slate-500">Observaciones</span>
+              <span className="text-right font-medium text-slate-700">{note.trim()}</span>
+            </div>
+          )}
+          <p className="text-[10px] text-slate-400">
+            Responsable: {canEditResponsible ? responsible : activeUserName} · Tasa ref. VES: Bs. {formatExchangeRate(exchangeRate)}
+          </p>
         </div>
-      )}
+      </ConfirmOperationModal>
     </div>
   );
 }

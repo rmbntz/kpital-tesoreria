@@ -3,7 +3,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useSystemConfig } from '../../context/SystemConfigContext';
 import type { CreateTransferInput } from '../../types/cash';
-import { round2, round4, suggestCrossRate } from '../../utils/format';
+import { formatExchangeRate, formatWithSymbol, round2, round4, suggestCrossRate } from '../../utils/format';
+import { handleFormEnterAsTab } from '../../utils/enterAsTab';
+import { ConfirmOperationModal } from '../ui/ConfirmOperationModal';
 
 interface TransferModalProps {
   open: boolean;
@@ -37,6 +39,7 @@ export function TransferModal({
   const [rateRaw, setRateRaw] = useState('1');
   const [manualOverride, setManualOverride] = useState(false);
   const [note, setNote] = useState('');
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,6 +53,7 @@ export function TransferModal({
       setToAmountRaw('');
       setManualOverride(false);
       setNote('');
+      setConfirmOpen(false);
       setError(null);
     }
   }, [open]);
@@ -101,7 +105,7 @@ export function TransferModal({
     setManualOverride(false);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -122,6 +126,15 @@ export function TransferModal({
       return;
     }
 
+    setConfirmOpen(true);
+  };
+
+  const executeSubmit = async () => {
+    if (!fromCas || !toCas) return;
+    const fromAmount = Number(fromAmountRaw.replace(',', '.'));
+    const toAmount = Number(toAmountRaw.replace(',', '.'));
+    const rate = sameCurrency ? 1 : Number(rateRaw.replace(',', '.'));
+
     setSubmitting(true);
     try {
       await onSubmit({
@@ -132,8 +145,10 @@ export function TransferModal({
         exchangeRate: round4(rate),
         note: note.trim() || undefined,
       });
+      setConfirmOpen(false);
       onClose();
     } catch (err) {
+      setConfirmOpen(false);
       setError(err instanceof Error ? err.message : 'No se pudo registrar el traslado.');
     } finally {
       setSubmitting(false);
@@ -168,7 +183,11 @@ export function TransferModal({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="overflow-y-auto px-6 py-5 space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={handleFormEnterAsTab}
+          className="overflow-y-auto px-6 py-5 space-y-4"
+        >
           <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -340,6 +359,53 @@ export function TransferModal({
           </div>
         </form>
       </div>
+
+      <ConfirmOperationModal
+        open={confirmOpen}
+        title="Confirmar Canje / Traslado"
+        tone="sky"
+        isSubmitting={submitting}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={executeSubmit}
+      >
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-center">
+          <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-2.5">
+            <p className="text-[10px] font-bold uppercase text-rose-600">Origen</p>
+            <p className="mt-0.5 truncate text-xs font-semibold text-slate-800">
+              {fromCas?.nombre}
+            </p>
+            <p className="mt-0.5 text-sm font-extrabold text-[#E11D48] tabular-nums">
+              -{formatWithSymbol(Number(fromAmountRaw.replace(',', '.')) || 0, fromSymbol)}
+            </p>
+          </div>
+          <ArrowLeftRight className="h-4 w-4 text-sky-600" />
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5">
+            <p className="text-[10px] font-bold uppercase text-emerald-700">Destino</p>
+            <p className="mt-0.5 truncate text-xs font-semibold text-slate-800">
+              {toCas?.nombre}
+            </p>
+            <p className="mt-0.5 text-sm font-extrabold text-[#059669] tabular-nums">
+              +{formatWithSymbol(Number(toAmountRaw.replace(',', '.')) || 0, toSymbol)}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex justify-between border-t border-[#E2E8F0] pt-2">
+          <span className="text-slate-500">Tasa aplicada</span>
+          <strong className="text-slate-900 tabular-nums">
+            {sameCurrency
+              ? '1:1 (Misma moneda)'
+              : `${formatExchangeRate(Number(rateRaw.replace(',', '.')) || 1, 4)} ${toCode}/${fromCode}`}
+          </strong>
+        </div>
+
+        {note.trim() && (
+          <div className="flex justify-between gap-2">
+            <span className="text-slate-500">Nota</span>
+            <span className="text-right font-medium text-slate-700">{note.trim()}</span>
+          </div>
+        )}
+      </ConfirmOperationModal>
     </div>
   );
 }

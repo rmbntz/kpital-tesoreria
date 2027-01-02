@@ -1,7 +1,9 @@
 import { AlertTriangle, Ban, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { CashMovement } from '../../types/cash';
+import { handleFormEnterAsTab } from '../../utils/enterAsTab';
 import { formatDateTime, formatWithSymbol } from '../../utils/format';
+import { ConfirmOperationModal } from '../ui/ConfirmOperationModal';
 
 interface VoidMovementModalProps {
   movement: CashMovement | null;
@@ -16,16 +18,18 @@ export function VoidMovementModal({
 }: VoidMovementModalProps) {
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     setReason('');
+    setConfirmOpen(false);
     setError(null);
   }, [movement?.id]);
 
   if (!movement) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -34,11 +38,17 @@ export function VoidMovementModal({
       return;
     }
 
+    setConfirmOpen(true);
+  };
+
+  const executeVoid = async () => {
     setSubmitting(true);
     try {
       await onConfirmVoid(movement.id, reason.trim());
+      setConfirmOpen(false);
       onClose();
     } catch (err) {
+      setConfirmOpen(false);
       setError(err instanceof Error ? err.message : 'No se pudo anular el movimiento.');
     } finally {
       setSubmitting(false);
@@ -77,7 +87,11 @@ export function VoidMovementModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={handleFormEnterAsTab}
+          className="space-y-4 px-6 py-5"
+        >
           {/* Summary of movement being voided */}
           <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-sm">
             <div className="flex items-center justify-between gap-2">
@@ -151,6 +165,33 @@ export function VoidMovementModal({
           </div>
         </form>
       </div>
+
+      <ConfirmOperationModal
+        open={confirmOpen}
+        title={`Confirmar anulación de ${movement.folio}`}
+        subtitle="Esta acción es irreversible y quedará registrada permanentemente en auditoría."
+        tone="rose"
+        confirmLabel="Sí, anular movimiento"
+        isSubmitting={submitting}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={executeVoid}
+      >
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-500">Monto original</span>
+          <strong className="text-slate-900 tabular-nums">
+            {movement.type === 'ENTRADA' ? '+' : '-'}
+            {formatWithSymbol(movement.amount, movement.currencySymbol)}
+          </strong>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-500">Casilla</span>
+          <strong className="text-slate-900">{movement.casillaNombre}</strong>
+        </div>
+        <div className="flex justify-between gap-2 border-t border-[#E2E8F0] pt-2">
+          <span className="text-slate-500">Motivo</span>
+          <span className="text-right font-medium text-slate-800">{reason.trim()}</span>
+        </div>
+      </ConfirmOperationModal>
     </div>
   );
 }
