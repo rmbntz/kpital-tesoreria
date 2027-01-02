@@ -111,6 +111,23 @@ export function computeDestinationAmount(
     : round2(fromAmount / rate);
 }
 
+/**
+ * Calcula `monto_origen` a partir de `monto_destino` y la tasa legible
+ * (operación exactamente inversa a `computeDestinationAmount`).
+ */
+export function computeOriginAmount(
+  destinationAmount: number,
+  rate: number,
+  rule: ExchangeRateRule
+): number {
+  if (!Number.isFinite(destinationAmount) || destinationAmount <= 0) return 0;
+  if (rule.sameCurrency || rule.operation === 'same') return round2(destinationAmount);
+  if (!Number.isFinite(rate) || rate <= 0) return 0;
+  return rule.operation === 'multiply'
+    ? round2(destinationAmount / rate)
+    : round2(destinationAmount * rate);
+}
+
 /** Recalcula la tasa efectiva legible cuando el usuario edita `monto_destino` manualmente. */
 export function computeEffectiveRate(
   fromAmount: number,

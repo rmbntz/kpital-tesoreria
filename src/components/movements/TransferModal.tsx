@@ -6,7 +6,7 @@ import type { CreateTransferInput } from '../../types/cash';
 import { handleFormEnterAsTab } from '../../utils/enterAsTab';
 import {
   computeDestinationAmount,
-  computeEffectiveRate,
+  computeOriginAmount,
   formatHumanRate,
   resolveExchangeRateRule,
 } from '../../utils/exchangeRate';
@@ -43,6 +43,7 @@ export function TransferModal({
   const [fromAmountRaw, setFromAmountRaw] = useState('');
   const [toAmountRaw, setToAmountRaw] = useState('');
   const [rateRaw, setRateRaw] = useState('1');
+  const [lastEditedField, setLastEditedField] = useState<'origen' | 'destino'>('origen');
   const [note, setNote] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -56,6 +57,7 @@ export function TransferModal({
       setToCasillaId(second);
       setFromAmountRaw('');
       setToAmountRaw('');
+      setLastEditedField('origen');
       setNote('');
       setConfirmOpen(false);
       setError(null);
@@ -92,17 +94,26 @@ export function TransferModal({
     [fromCode, fromSymbol, fromRatePerUsd, toCode, toSymbol, toRatePerUsd]
   );
 
-  // Precargar la tasa legible al cambiar origen/destino y recalcular destino si ya había monto
+  // Precargar la tasa legible al cambiar origen/destino o invertir (⇄) y mantener montos sincronizados
   useEffect(() => {
     if (!open || !fromCas || !toCas) return;
     const nextRate = rateRule.defaultRate;
     setRateRaw(String(nextRate));
 
-    const fromVal = Number(fromAmountRaw.replace(',', '.'));
-    if (Number.isFinite(fromVal) && fromVal > 0) {
-      setToAmountRaw(String(computeDestinationAmount(fromVal, nextRate, rateRule.operation)));
+    if (lastEditedField === 'destino') {
+      const toVal = Number(toAmountRaw.replace(',', '.'));
+      if (Number.isFinite(toVal) && toVal > 0) {
+        setFromAmountRaw(String(computeOriginAmount(toVal, nextRate, rateRule)));
+      } else {
+        setFromAmountRaw('');
+      }
     } else {
-      setToAmountRaw('');
+      const fromVal = Number(fromAmountRaw.replace(',', '.'));
+      if (Number.isFinite(fromVal) && fromVal > 0) {
+        setToAmountRaw(String(computeDestinationAmount(fromVal, nextRate, rateRule.operation)));
+      } else {
+        setToAmountRaw('');
+      }
     }
   }, [open, fromCasillaId, toCasillaId, rateRule.defaultRate, rateRule.operation]);
 
@@ -113,10 +124,15 @@ export function TransferModal({
     return Number.isFinite(n) ? n : 0;
   };
 
-  // Editar monto origen -> recalcula monto destino usando la tasa actual
+  // Editar monto que sale -> recalcula monto que entra usando la tasa actual
   const handleFromAmountChange = (raw: string) => {
     if (!/^[0-9]*[.,]?[0-9]{0,2}$/.test(raw)) return;
     setFromAmountRaw(raw);
+    setLastEditedField('origen');
+    if (!raw.trim()) {
+      setToAmountRaw('');
+      return;
+    }
     const fromVal = parseNum(raw);
     const rateVal = rateRule.sameCurrency ? 1 : parseNum(rateRaw);
     if (fromVal > 0 && rateVal > 0) {
@@ -126,34 +142,43 @@ export function TransferModal({
     }
   };
 
-  // Editar tasa -> recalcula monto destino usando monto origen actual
+  // Editar tasa -> recalcula según el último campo de monto editado
   const handleRateChange = (raw: string) => {
     if (!/^[0-9]*[.,]?[0-9]{0,4}$/.test(raw)) return;
     setRateRaw(raw);
-    const fromVal = parseNum(fromAmountRaw);
     const rateVal = parseNum(raw);
-    if (fromVal > 0 && rateVal > 0) {
-      setToAmountRaw(String(computeDestinationAmount(fromVal, rateVal, rateRule.operation)));
-    } else if (fromVal > 0) {
-      setToAmountRaw('');
+    if (lastEditedField === 'destino') {
+      const toVal = parseNum(toAmountRaw);
+      if (toVal > 0 && rateVal > 0) {
+        setFromAmountRaw(String(computeOriginAmount(toVal, rateVal, rateRule)));
+      } else if (toVal > 0) {
+        setFromAmountRaw('');
+      }
+    } else {
+      const fromVal = parseNum(fromAmountRaw);
+      if (fromVal > 0 && rateVal > 0) {
+        setToAmountRaw(String(computeDestinationAmount(fromVal, rateVal, rateRule.operation)));
+      } else if (fromVal > 0) {
+        setToAmountRaw('');
+      }
     }
   };
 
-  // Editar monto destino manualmente -> recalcula la tasa efectiva manteniendo "1 [base] = X [quote]"
+  // Editar monto que entra -> recalcula monto que sale usando la tasa actual (NO modifica la tasa)
   const handleToAmountChange = (raw: string) => {
     if (!/^[0-9]*[.,]?[0-9]{0,2}$/.test(raw)) return;
     setToAmountRaw(raw);
-    if (rateRule.sameCurrency) {
-      setFromAmountRaw(raw);
+    setLastEditedField('destino');
+    if (!raw.trim()) {
+      setFromAmountRaw('');
       return;
     }
-    const fromVal = parseNum(fromAmountRaw);
     const toVal = parseNum(raw);
-    if (fromVal > 0 && toVal > 0) {
-      const effective = computeEffectiveRate(fromVal, toVal, rateRule.operation);
-      if (effective > 0) {
-        setRateRaw(String(effective));
-      }
+    const rateVal = rateRule.sameCurrency ? 1 : parseNum(rateRaw);
+    if (toVal > 0 && rateVal > 0) {
+      setFromAmountRaw(String(computeOriginAmount(toVal, rateVal, rateRule)));
+    } else {
+      setFromAmountRaw('');
     }
   };
 
